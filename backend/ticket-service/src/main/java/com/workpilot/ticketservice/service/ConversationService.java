@@ -8,9 +8,14 @@ import java.util.UUID;
 
 public interface ConversationService {
 
-    MessageResponse addMessage(UUID ticketId, CreateMessageRequest request, UUID senderId);
+    MessageResponse addMessage(
+            UUID workspaceId,
+            UUID ticketId,
+            CreateMessageRequest request,
+            UUID senderId
+    );
 
-    List<MessageResponse> getMessages(UUID ticketId);
+    List<MessageResponse> getMessages(UUID workspaceId, UUID ticketId);
 
     void deleteConversationByTicketId(UUID ticketId);
 }

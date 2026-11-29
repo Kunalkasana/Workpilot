@@ -9,16 +9,18 @@ import java.util.UUID;
 
 public interface TicketService {
 
-    TicketResponse createTicket(CreateTicketRequest request, UUID createdBy);
+    TicketResponse createTicket(UUID workspaceId, CreateTicketRequest request, UUID createdBy);
 
-    TicketResponse getTicketById(UUID ticketId);
+    TicketResponse getTicketById(UUID workspaceId, UUID ticketId);
 
-    List<TicketResponse> getAllTickets();
+    List<TicketResponse> getAllTickets(UUID workspaceId);
 
-    TicketResponse updateTicket(UUID ticketId, UpdateTicketRequest request);
+    TicketResponse updateTicket(UUID workspaceId, UUID ticketId, UpdateTicketRequest request);
 
-    void deleteTicket(UUID ticketId);
+    void deleteTicket(UUID workspaceId, UUID ticketId);
+
     TicketResponse assignTicket(
+            UUID workspaceId,
             UUID ticketId,
             AssignTicketRequest request
     );

@@ -33,17 +33,25 @@ public class MessageController {
             @PathVariable UUID ticketId,
             @Valid @RequestBody CreateMessageRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
+        UUID workspaceId = user.requireWorkspaceId();
 
         MessageResponse response =
-                conversationService.addMessage(ticketId, request, user.userId());
+                conversationService.addMessage(
+                        workspaceId,
+                        ticketId,
+                        request,
+                        user.userId()
+                );
 
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
 
     @GetMapping
     public ResponseEntity<List<MessageResponse>> getMessages(
-            @PathVariable UUID ticketId) {
+            @PathVariable UUID ticketId,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        UUID workspaceId = user.requireWorkspaceId();
 
-        return ResponseEntity.ok(conversationService.getMessages(ticketId));
+        return ResponseEntity.ok(conversationService.getMessages(workspaceId, ticketId));
     }
 }

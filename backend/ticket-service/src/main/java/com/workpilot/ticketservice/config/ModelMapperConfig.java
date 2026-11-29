@@ -21,6 +21,7 @@ public class ModelMapperConfig {
         modelMapper.createTypeMap(UpdateTicketRequest.class, Ticket.class)
                 .addMappings(mapper -> {
                     mapper.skip(Ticket::setId);
+                    mapper.skip(Ticket::setWorkspaceId);
                     mapper.skip(Ticket::setCreatedBy);
                     mapper.skip(Ticket::setCreatedAt);
                     mapper.skip(Ticket::setUpdatedAt);

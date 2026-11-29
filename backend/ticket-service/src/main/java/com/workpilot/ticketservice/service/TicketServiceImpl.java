@@ -31,10 +31,14 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
-    public TicketResponse createTicket(CreateTicketRequest request, UUID createdBy) {
+    public TicketResponse createTicket(
+            UUID workspaceId,
+            CreateTicketRequest request,
+            UUID createdBy) {
 
         Ticket ticket = modelMapper.map(request, Ticket.class);
 
+        ticket.setWorkspaceId(workspaceId);
         ticket.setCreatedBy(createdBy);
 
         Ticket savedTicket = ticketRepository.save(ticket);
@@ -43,15 +47,15 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
-    public TicketResponse getTicketById(UUID ticketId) {
-        Ticket ticket = ticketRepository.findById(ticketId).orElseThrow(() -> new TicketNotFoundException("Ticket not found with ID: " + ticketId));
+    public TicketResponse getTicketById(UUID workspaceId, UUID ticketId) {
+        Ticket ticket = findTicket(workspaceId, ticketId);
         return modelMapper.map(ticket, TicketResponse.class);
     }
 
     @Override
-    public List<TicketResponse> getAllTickets() {
+    public List<TicketResponse> getAllTickets(UUID workspaceId) {
 
-        List<Ticket> tickets = ticketRepository.findAll();
+        List<Ticket> tickets = ticketRepository.findAllByWorkspaceId(workspaceId);
 
         return tickets.stream()
                 .map(ticket -> modelMapper.map(ticket, TicketResponse.class))
@@ -59,10 +63,12 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
-    public TicketResponse updateTicket(UUID ticketId, UpdateTicketRequest request) {
+    public TicketResponse updateTicket(
+            UUID workspaceId,
+            UUID ticketId,
+            UpdateTicketRequest request) {
 
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new TicketNotFoundException("Ticket not found with ID: " + ticketId));
+        Ticket ticket = findTicket(workspaceId, ticketId);
 
         modelMapper.map(request, ticket);
 
@@ -73,27 +79,32 @@ public class TicketServiceImpl implements TicketService {
 
     @Override
     @Transactional
-    public void deleteTicket(UUID ticketId) {
+    public void deleteTicket(UUID workspaceId, UUID ticketId) {
 
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new TicketNotFoundException("Ticket not found with ID: " + ticketId));
+        Ticket ticket = findTicket(workspaceId, ticketId);
 
         conversationService.deleteConversationByTicketId(ticketId);
 
         ticketRepository.delete(ticket);
     }
+
     @Override
-    public TicketResponse assignTicket(UUID ticketId, AssignTicketRequest request) {
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() ->
-                        new TicketNotFoundException(
-                                "Ticket not found with ID: " + ticketId
-                        ));
+    public TicketResponse assignTicket(
+            UUID workspaceId,
+            UUID ticketId,
+            AssignTicketRequest request) {
+        Ticket ticket = findTicket(workspaceId, ticketId);
 
         ticket.setAssignedTo(request.getAssignedTo());
 
         Ticket updatedTicket = ticketRepository.save(ticket);
 
         return modelMapper.map(updatedTicket, TicketResponse.class);
+    }
+
+    private Ticket findTicket(UUID workspaceId, UUID ticketId) {
+        return ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId)
+                .orElseThrow(() ->
+                        new TicketNotFoundException("Ticket not found with ID: " + ticketId));
     }
 }

@@ -38,9 +38,13 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     @Transactional
-    public MessageResponse addMessage(UUID ticketId, CreateMessageRequest request, UUID senderId) {
+    public MessageResponse addMessage(
+            UUID workspaceId,
+            UUID ticketId,
+            CreateMessageRequest request,
+            UUID senderId) {
 
-        Ticket ticket = findTicket(ticketId);
+        Ticket ticket = findTicket(workspaceId, ticketId);
 
         // One conversation per ticket: create it on the first message.
         Conversation conversation = conversationRepository.findByTicketId(ticketId)
@@ -62,9 +66,9 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<MessageResponse> getMessages(UUID ticketId) {
+    public List<MessageResponse> getMessages(UUID workspaceId, UUID ticketId) {
 
-        findTicket(ticketId);
+        findTicket(workspaceId, ticketId);
 
         return conversationRepository.findByTicketId(ticketId)
                 .map(conversation ->
@@ -87,8 +91,8 @@ public class ConversationServiceImpl implements ConversationService {
                 });
     }
 
-    private Ticket findTicket(UUID ticketId) {
-        return ticketRepository.findById(ticketId)
+    private Ticket findTicket(UUID workspaceId, UUID ticketId) {
+        return ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId)
                 .orElseThrow(() -> new TicketNotFoundException(
                         "Ticket not found with ID: " + ticketId));
     }

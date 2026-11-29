@@ -1,0 +1,162 @@
+package com.workpilot.ticketservice.service;
+
+import com.workpilot.ticketservice.config.ModelMapperConfig;
+import com.workpilot.ticketservice.dto.AssignTicketRequest;
+import com.workpilot.ticketservice.dto.CreateTicketRequest;
+import com.workpilot.ticketservice.dto.TicketResponse;
+import com.workpilot.ticketservice.dto.UpdateTicketRequest;
+import com.workpilot.ticketservice.entity.Ticket;
+import com.workpilot.ticketservice.entity.TicketPriority;
+import com.workpilot.ticketservice.entity.TicketStatus;
+import com.workpilot.ticketservice.exception.TicketNotFoundException;
+import com.workpilot.ticketservice.repository.TicketRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.modelmapper.ModelMapper;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class TicketServiceImplTest {
+
+    @Mock
+    private TicketRepository ticketRepository;
+
+    @Mock
+    private ConversationService conversationService;
+
+    private TicketServiceImpl ticketService;
+    private UUID workspaceId;
+    private UUID ticketId;
+    private UUID createdBy;
+    private Ticket ticket;
+
+    @BeforeEach
+    void setUp() {
+        ModelMapper modelMapper = new ModelMapperConfig().modelMapper();
+        ticketService = new TicketServiceImpl(ticketRepository, modelMapper, conversationService);
+
+        workspaceId = UUID.randomUUID();
+        ticketId = UUID.randomUUID();
+        createdBy = UUID.randomUUID();
+
+        ticket = new Ticket();
+        ticket.setId(ticketId);
+        ticket.setWorkspaceId(workspaceId);
+        ticket.setTitle("Test ticket");
+        ticket.setPriority(TicketPriority.MEDIUM);
+        ticket.setStatus(TicketStatus.OPEN);
+    }
+
+    @Test
+    void createTicket_setsCreatorAndWorkspaceOnSavedTicket() {
+        CreateTicketRequest request = new CreateTicketRequest();
+        request.setTitle("New ticket");
+        request.setDescription("Description");
+        request.setPriority(TicketPriority.HIGH);
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        ticketService.createTicket(workspaceId, request, createdBy);
+
+        ArgumentCaptor<Ticket> ticketCaptor = ArgumentCaptor.forClass(Ticket.class);
+        verify(ticketRepository).save(ticketCaptor.capture());
+        assertThat(ticketCaptor.getValue().getWorkspaceId()).isEqualTo(workspaceId);
+        assertThat(ticketCaptor.getValue().getCreatedBy()).isEqualTo(createdBy);
+    }
+
+    @Test
+    void getAllTickets_returnsWorkspaceScopedTicketsWithoutCallingFindAll() {
+        when(ticketRepository.findAllByWorkspaceId(workspaceId)).thenReturn(List.of(ticket));
+
+        List<TicketResponse> responses = ticketService.getAllTickets(workspaceId);
+
+        assertThat(responses).hasSize(1);
+        assertThat(responses.get(0).getId()).isEqualTo(ticketId);
+        verify(ticketRepository).findAllByWorkspaceId(workspaceId);
+        verify(ticketRepository, never()).findAll();
+    }
+
+    @Test
+    void getTicketById_missingInWorkspace_throwsAndDoesNotMutate() {
+        stubTicketMissingInWorkspace();
+
+        assertThatThrownBy(() -> ticketService.getTicketById(workspaceId, ticketId))
+                .isInstanceOf(TicketNotFoundException.class)
+                .hasMessage("Ticket not found with ID: " + ticketId);
+
+        verifyNoTicketMutation();
+    }
+
+    @Test
+    void updateTicket_missingInWorkspace_throwsAndDoesNotMutate() {
+        stubTicketMissingInWorkspace();
+
+        assertThatThrownBy(() ->
+                ticketService.updateTicket(workspaceId, ticketId, new UpdateTicketRequest()))
+                .isInstanceOf(TicketNotFoundException.class)
+                .hasMessage("Ticket not found with ID: " + ticketId);
+
+        verifyNoTicketMutation();
+    }
+
+    @Test
+    void deleteTicket_missingInWorkspace_throwsAndDoesNotMutate() {
+        stubTicketMissingInWorkspace();
+
+        assertThatThrownBy(() -> ticketService.deleteTicket(workspaceId, ticketId))
+                .isInstanceOf(TicketNotFoundException.class)
+                .hasMessage("Ticket not found with ID: " + ticketId);
+
+        verifyNoTicketMutation();
+    }
+
+    @Test
+    void assignTicket_missingInWorkspace_throwsAndDoesNotMutate() {
+        stubTicketMissingInWorkspace();
+
+        assertThatThrownBy(() ->
+                ticketService.assignTicket(workspaceId, ticketId, new AssignTicketRequest()))
+                .isInstanceOf(TicketNotFoundException.class)
+                .hasMessage("Ticket not found with ID: " + ticketId);
+
+        verifyNoTicketMutation();
+    }
+
+    @Test
+    void deleteTicket_inWorkspaceDeletesConversationBeforeTicket() {
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+
+        ticketService.deleteTicket(workspaceId, ticketId);
+
+        InOrder inOrder = inOrder(conversationService, ticketRepository);
+        inOrder.verify(conversationService).deleteConversationByTicketId(ticketId);
+        inOrder.verify(ticketRepository).delete(ticket);
+    }
+
+    private void stubTicketMissingInWorkspace() {
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.empty());
+    }
+
+    private void verifyNoTicketMutation() {
+        verify(ticketRepository, never()).save(any(Ticket.class));
+        verify(ticketRepository, never()).delete(any(Ticket.class));
+    }
+}

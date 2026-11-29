@@ -13,6 +13,23 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(WorkspaceContextRequiredException.class)
+    public ResponseEntity<Map<String, Object>> handleWorkspaceContextRequired(
+            WorkspaceContextRequiredException ex) {
+
+        Map<String, Object> errorResponse = Map.of(
+                "timestamp", LocalDateTime.now(),
+                "status", HttpStatus.FORBIDDEN.value(),
+                "error", "Forbidden",
+                "message", ex.getMessage()
+        );
+
+        return new ResponseEntity<>(
+                errorResponse,
+                HttpStatus.FORBIDDEN
+        );
+    }
+
     @ExceptionHandler(TicketNotFoundException.class)
     public ResponseEntity<Map<String, Object>> handleTicketNotFound(
             TicketNotFoundException ex) {
