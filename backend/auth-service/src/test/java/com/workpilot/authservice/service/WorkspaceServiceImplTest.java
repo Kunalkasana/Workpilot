@@ -22,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.workpilot.authservice.dto.ChangeRoleRequest;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -86,6 +87,80 @@ class WorkspaceServiceImplTest {
         ChangeRoleRequest request = new ChangeRoleRequest();
         request.setRole(role);
         return request;
+    }
+
+    // ---------- listMembers ----------
+
+    @Test
+    void listMembers_callerNotInWorkspace_throwsWorkspaceNotFound() {
+        when(membershipRepository.findByUser_IdAndWorkspace_Id(caller.getId(), workspaceId))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> workspaceService.listMembers(workspaceId, caller))
+                .isInstanceOf(WorkspaceNotFoundException.class)
+                .hasMessage("Workspace not found");
+    }
+
+    @Test
+    void listMembers_customerCaller_returnsMembersInRepositoryOrder() {
+        callerHasRole(WorkspaceRole.CUSTOMER);
+        User otherMember = newUser("Other Member", "other@example.com");
+        WorkspaceMembership first = new WorkspaceMembership(candidate, workspace, WorkspaceRole.AGENT);
+        WorkspaceMembership second =
+                new WorkspaceMembership(otherMember, workspace, WorkspaceRole.CUSTOMER);
+        when(membershipRepository.findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId))
+                .thenReturn(List.of(first, second));
+
+        List<MemberResponse> responses = workspaceService.listMembers(workspaceId, caller);
+
+        assertThat(responses).extracting(MemberResponse::getUserId)
+                .containsExactly(candidate.getId(), otherMember.getId());
+        assertThat(responses.get(0).getFullName()).isEqualTo("Candidate");
+        assertThat(responses.get(0).getEmail()).isEqualTo("candidate@example.com");
+        assertThat(responses.get(0).getRole()).isEqualTo(WorkspaceRole.AGENT);
+        assertThat(responses.get(1).getFullName()).isEqualTo("Other Member");
+        assertThat(responses.get(1).getEmail()).isEqualTo("other@example.com");
+        assertThat(responses.get(1).getRole()).isEqualTo(WorkspaceRole.CUSTOMER);
+    }
+
+    // ---------- getMember ----------
+
+    @Test
+    void getMember_existingMember_returnsMemberResponse() {
+        callerHasRole(WorkspaceRole.CUSTOMER);
+        when(membershipRepository.findByUser_IdAndWorkspace_Id(candidate.getId(), workspaceId))
+                .thenReturn(Optional.of(
+                        new WorkspaceMembership(candidate, workspace, WorkspaceRole.AGENT)));
+
+        MemberResponse response = workspaceService.getMember(workspaceId, candidate.getId(), caller);
+
+        assertThat(response.getUserId()).isEqualTo(candidate.getId());
+        assertThat(response.getFullName()).isEqualTo("Candidate");
+        assertThat(response.getEmail()).isEqualTo("candidate@example.com");
+        assertThat(response.getRole()).isEqualTo(WorkspaceRole.AGENT);
+    }
+
+    @Test
+    void getMember_targetNotInWorkspace_throwsUserNotFound() {
+        callerHasRole(WorkspaceRole.CUSTOMER);
+        when(membershipRepository.findByUser_IdAndWorkspace_Id(candidate.getId(), workspaceId))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> workspaceService.getMember(
+                workspaceId, candidate.getId(), caller))
+                .isInstanceOf(UserNotFoundException.class)
+                .hasMessage("User is not a member of this workspace");
+    }
+
+    @Test
+    void getMember_callerNotInWorkspace_throwsWorkspaceNotFound() {
+        when(membershipRepository.findByUser_IdAndWorkspace_Id(caller.getId(), workspaceId))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> workspaceService.getMember(
+                workspaceId, candidate.getId(), caller))
+                .isInstanceOf(WorkspaceNotFoundException.class)
+                .hasMessage("Workspace not found");
     }
 
     // ---------- addMember ----------

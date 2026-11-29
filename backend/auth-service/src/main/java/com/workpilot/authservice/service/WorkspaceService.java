@@ -16,6 +16,8 @@ public interface WorkspaceService {
     List<WorkspaceResponse> getMyWorkspaces(User user);
     MemberResponse addMember(UUID workspaceId, AddMemberRequest request, User caller);
     MemberResponse changeMemberRole(UUID workspaceId, UUID targetUserId, ChangeRoleRequest request, User caller);
+    List<MemberResponse> listMembers(UUID workspaceId, User caller);
+    MemberResponse getMember(UUID workspaceId, UUID userId, User caller);
     Optional<WorkspaceResponse> getDefaultWorkspace(User user);
     WorkspaceResponse getWorkspaceForUser(UUID workspaceId, User user);
 }

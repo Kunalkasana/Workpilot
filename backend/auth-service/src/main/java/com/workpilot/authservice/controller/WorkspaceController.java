@@ -67,6 +67,29 @@ public class WorkspaceController {
 
         return ResponseEntity.ok(workspaceService.getMyWorkspaces(user));
     }
+    @GetMapping("/{workspaceId}/members")
+    public ResponseEntity<List<MemberResponse>> listMembers(
+            @PathVariable UUID workspaceId,
+            @AuthenticationPrincipal User user) {
+
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        return ResponseEntity.ok(workspaceService.listMembers(workspaceId, user));
+    }
+    @GetMapping("/{workspaceId}/members/{userId}")
+    public ResponseEntity<MemberResponse> getMember(
+            @PathVariable UUID workspaceId,
+            @PathVariable UUID userId,
+            @AuthenticationPrincipal User user) {
+
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        return ResponseEntity.ok(workspaceService.getMember(workspaceId, userId, user));
+    }
     @PostMapping("/{workspaceId}/members")
     public ResponseEntity<MemberResponse> addMember(
             @PathVariable UUID workspaceId,

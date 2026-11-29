@@ -78,6 +78,42 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .toList();
     }
     @Override
+    @Transactional(readOnly = true)
+    public List<MemberResponse> listMembers(UUID workspaceId, User caller) {
+
+        membershipRepository.findByUser_IdAndWorkspace_Id(caller.getId(), workspaceId)
+                .orElseThrow(() -> new WorkspaceNotFoundException("Workspace not found"));
+
+        return membershipRepository.findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId).stream()
+                .map(membership -> new MemberResponse(
+                        membership.getUser().getId(),
+                        membership.getUser().getFullName(),
+                        membership.getUser().getEmail(),
+                        membership.getRole()))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MemberResponse getMember(UUID workspaceId, UUID userId, User caller) {
+
+        membershipRepository.findByUser_IdAndWorkspace_Id(caller.getId(), workspaceId)
+                .orElseThrow(() -> new WorkspaceNotFoundException("Workspace not found"));
+
+        WorkspaceMembership membership = membershipRepository
+                .findByUser_IdAndWorkspace_Id(userId, workspaceId)
+                .orElseThrow(() -> new UserNotFoundException(
+                        "User is not a member of this workspace"));
+
+        User member = membership.getUser();
+
+        return new MemberResponse(
+                member.getId(),
+                member.getFullName(),
+                member.getEmail(),
+                membership.getRole());
+    }
+    @Override
     @Transactional
     public MemberResponse addMember(UUID workspaceId, AddMemberRequest request, User caller) {
 

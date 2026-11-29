@@ -150,6 +150,46 @@ class TicketServiceImplTest {
         inOrder.verify(ticketRepository).delete(ticket);
     }
 
+    @Test
+    void updateTicket_inWorkspace_updatesFieldsAndKeepsWorkspaceAndCreator() {
+        ticket.setCreatedBy(createdBy);
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        UpdateTicketRequest request = new UpdateTicketRequest();
+        request.setTitle("Updated ticket");
+        request.setStatus(TicketStatus.IN_PROGRESS);
+        request.setPriority(TicketPriority.HIGH);
+
+        ticketService.updateTicket(workspaceId, ticketId, request);
+
+        assertThat(ticket.getTitle()).isEqualTo("Updated ticket");
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        assertThat(ticket.getPriority()).isEqualTo(TicketPriority.HIGH);
+        assertThat(ticket.getWorkspaceId()).isEqualTo(workspaceId);
+        assertThat(ticket.getCreatedBy()).isEqualTo(createdBy);
+        assertThat(ticket.getId()).isEqualTo(ticketId);
+    }
+
+    @Test
+    void assignTicket_inWorkspace_setsAssignee() {
+        UUID assigneeId = UUID.randomUUID();
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        AssignTicketRequest request = new AssignTicketRequest();
+        request.setAssignedTo(assigneeId);
+
+        ticketService.assignTicket(workspaceId, ticketId, request);
+
+        assertThat(ticket.getAssignedTo()).isEqualTo(assigneeId);
+        verify(ticketRepository).save(ticket);
+    }
+
     private void stubTicketMissingInWorkspace() {
         when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
                 .thenReturn(Optional.empty());
