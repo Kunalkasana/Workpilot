@@ -1,3 +1,6 @@
+server:
+  port: 8080
+
 spring:
   application:
     name: api-gateway
@@ -12,8 +15,24 @@ spring:
     gateway:
       server:
         webflux:
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowed-origins:
+                  - "http://localhost:5173"
+                  - "http://127.0.0.1:5173"
+                allowed-methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+                allowed-headers: [Authorization, Content-Type]
+                allow-credentials: false
+                max-age: 3600
           routes:
             - id: auth-service
               uri: lb://auth-service
               predicates:
                 - Path=/api/auth/**
+            - id: auth-service-workspaces
+              uri: lb://auth-service
+              predicates: [Path=/api/workspaces/**]
+            - id: ticket-service
+              uri: lb://ticket-service
+              predicates: [Path=/api/tickets/**]
