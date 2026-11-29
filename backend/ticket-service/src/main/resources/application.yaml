@@ -24,3 +24,6 @@ spring:
         prefer-ip-address: true
 server:
   port: 8082
+
+jwt:
+  secret: ${JWT_SECRET}

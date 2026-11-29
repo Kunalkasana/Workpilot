@@ -3,9 +3,11 @@ package com.workpilot.ticketservice.controller;
 import com.workpilot.ticketservice.dto.CreateMessageRequest;
 import com.workpilot.ticketservice.dto.MessageResponse;
 import com.workpilot.ticketservice.service.ConversationService;
+import com.workpilot.ticketservice.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,16 +31,11 @@ public class MessageController {
     @PostMapping
     public ResponseEntity<MessageResponse> addMessage(
             @PathVariable UUID ticketId,
-            @Valid @RequestBody CreateMessageRequest request) {
-
-        // Temporary test UUID.
-        // Later, this will come from the authenticated user.
-        UUID senderId = UUID.fromString(
-                "550e8400-e29b-41d4-a716-446655440000"
-        );
+            @Valid @RequestBody CreateMessageRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
 
         MessageResponse response =
-                conversationService.addMessage(ticketId, request, senderId);
+                conversationService.addMessage(ticketId, request, user.userId());
 
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }

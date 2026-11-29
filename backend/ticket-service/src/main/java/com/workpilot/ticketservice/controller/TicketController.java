@@ -1,6 +1,7 @@
 package com.workpilot.ticketservice.controller;
 
 import com.workpilot.ticketservice.service.TicketService;
+import com.workpilot.ticketservice.security.AuthenticatedUser;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import com.workpilot.ticketservice.dto.CreateTicketRequest;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import com.workpilot.ticketservice.dto.AssignTicketRequest;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 @RestController
 @RequestMapping("/api/tickets")
@@ -31,15 +33,11 @@ public class TicketController {
     }
     @PostMapping
     public ResponseEntity<TicketResponse> createTicket(
-            @Valid @RequestBody CreateTicketRequest request) {
-        // Temporary test UUID.
-        // Later, this will come from the authenticated user.
-        UUID createdBy = UUID.fromString(
-                "550e8400-e29b-41d4-a716-446655440000"
-        );
+            @Valid @RequestBody CreateTicketRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
 
         TicketResponse response =
-                ticketService.createTicket(request, createdBy);
+                ticketService.createTicket(request, user.userId());
 
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
