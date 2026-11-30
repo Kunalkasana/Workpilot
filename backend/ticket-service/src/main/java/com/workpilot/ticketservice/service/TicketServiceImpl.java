@@ -10,6 +10,8 @@ import com.workpilot.ticketservice.exception.TicketNotFoundException;
 import com.workpilot.ticketservice.entity.Ticket;
 import com.workpilot.ticketservice.dto.AssignTicketRequest;
 import org.springframework.transaction.annotation.Transactional;
+import com.workpilot.ticketservice.client.AuthServiceClient;
+import com.workpilot.ticketservice.exception.InvalidAssigneeException;
 import java.util.UUID;
 import java.util.List;
 
@@ -19,15 +21,18 @@ public class TicketServiceImpl implements TicketService {
     private final TicketRepository ticketRepository;
     private final ModelMapper modelMapper;
     private final ConversationService conversationService;
+    private final AuthServiceClient authServiceClient;
 
     public TicketServiceImpl(
             TicketRepository ticketRepository,
             ModelMapper modelMapper,
-            ConversationService conversationService) {
+            ConversationService conversationService,
+            AuthServiceClient authServiceClient) {
 
         this.ticketRepository = ticketRepository;
         this.modelMapper = modelMapper;
         this.conversationService = conversationService;
+        this.authServiceClient = authServiceClient;
     }
 
     @Override
@@ -35,6 +40,10 @@ public class TicketServiceImpl implements TicketService {
             UUID workspaceId,
             CreateTicketRequest request,
             UUID createdBy) {
+
+        if (request.getAssignedTo() != null) {
+            verifyAssignee(workspaceId, request.getAssignedTo());
+        }
 
         Ticket ticket = modelMapper.map(request, Ticket.class);
 
@@ -95,6 +104,8 @@ public class TicketServiceImpl implements TicketService {
             AssignTicketRequest request) {
         Ticket ticket = findTicket(workspaceId, ticketId);
 
+        verifyAssignee(workspaceId, request.getAssignedTo());
+
         ticket.setAssignedTo(request.getAssignedTo());
 
         Ticket updatedTicket = ticketRepository.save(ticket);
@@ -106,5 +117,13 @@ public class TicketServiceImpl implements TicketService {
         return ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId)
                 .orElseThrow(() ->
                         new TicketNotFoundException("Ticket not found with ID: " + ticketId));
+    }
+
+    private void verifyAssignee(UUID workspaceId, UUID assigneeId) {
+        if (!authServiceClient.isWorkspaceMember(workspaceId, assigneeId)) {
+            throw new InvalidAssigneeException(
+                    "The assignee is not a member of this workspace"
+            );
+        }
     }
 }

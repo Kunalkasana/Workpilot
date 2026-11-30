@@ -22,6 +22,12 @@ spring:
         register: true
         service-name: ticket-service
         prefer-ip-address: true
+
+clients:
+  auth-service:
+    connect-timeout-ms: 2000
+    read-timeout-ms: 3000
+
 server:
   port: 8082
 

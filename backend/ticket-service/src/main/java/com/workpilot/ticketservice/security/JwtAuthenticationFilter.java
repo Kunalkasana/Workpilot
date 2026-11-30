@@ -35,10 +35,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        jwtTokenParser.parse(authHeader.substring(7))
+        String token = authHeader.substring(7);
+        jwtTokenParser.parse(token)
                 .ifPresentOrElse(
                         user -> SecurityContextHolder.getContext().setAuthentication(
-                                new UsernamePasswordAuthenticationToken(user, null, List.of())
+                                new UsernamePasswordAuthenticationToken(user, token, List.of())
                         ),
                         SecurityContextHolder::clearContext
                 );

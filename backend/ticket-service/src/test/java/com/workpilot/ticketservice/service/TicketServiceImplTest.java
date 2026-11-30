@@ -1,5 +1,6 @@
 package com.workpilot.ticketservice.service;
 
+import com.workpilot.ticketservice.client.AuthServiceClient;
 import com.workpilot.ticketservice.config.ModelMapperConfig;
 import com.workpilot.ticketservice.dto.AssignTicketRequest;
 import com.workpilot.ticketservice.dto.CreateTicketRequest;
@@ -8,6 +9,8 @@ import com.workpilot.ticketservice.dto.UpdateTicketRequest;
 import com.workpilot.ticketservice.entity.Ticket;
 import com.workpilot.ticketservice.entity.TicketPriority;
 import com.workpilot.ticketservice.entity.TicketStatus;
+import com.workpilot.ticketservice.exception.InvalidAssigneeException;
+import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
 import com.workpilot.ticketservice.repository.TicketRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,6 +44,9 @@ class TicketServiceImplTest {
     @Mock
     private ConversationService conversationService;
 
+    @Mock
+    private AuthServiceClient authServiceClient;
+
     private TicketServiceImpl ticketService;
     private UUID workspaceId;
     private UUID ticketId;
@@ -49,7 +56,12 @@ class TicketServiceImplTest {
     @BeforeEach
     void setUp() {
         ModelMapper modelMapper = new ModelMapperConfig().modelMapper();
-        ticketService = new TicketServiceImpl(ticketRepository, modelMapper, conversationService);
+        ticketService = new TicketServiceImpl(
+                ticketRepository,
+                modelMapper,
+                conversationService,
+                authServiceClient
+        );
 
         workspaceId = UUID.randomUUID();
         ticketId = UUID.randomUUID();
@@ -78,6 +90,35 @@ class TicketServiceImplTest {
         verify(ticketRepository).save(ticketCaptor.capture());
         assertThat(ticketCaptor.getValue().getWorkspaceId()).isEqualTo(workspaceId);
         assertThat(ticketCaptor.getValue().getCreatedBy()).isEqualTo(createdBy);
+        verifyNoInteractions(authServiceClient);
+    }
+
+    @Test
+    void createTicket_withNonMemberAssignee_throwsAndDoesNotSave() {
+        UUID assigneeId = UUID.randomUUID();
+        CreateTicketRequest request = createRequest(assigneeId);
+        when(authServiceClient.isWorkspaceMember(workspaceId, assigneeId)).thenReturn(false);
+
+        assertThatThrownBy(() -> ticketService.createTicket(workspaceId, request, createdBy))
+                .isInstanceOf(InvalidAssigneeException.class)
+                .hasMessage("The assignee is not a member of this workspace");
+
+        verify(ticketRepository, never()).save(any(Ticket.class));
+    }
+
+    @Test
+    void createTicket_withMemberAssignee_savesWithAssignee() {
+        UUID assigneeId = UUID.randomUUID();
+        CreateTicketRequest request = createRequest(assigneeId);
+        when(authServiceClient.isWorkspaceMember(workspaceId, assigneeId)).thenReturn(true);
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        ticketService.createTicket(workspaceId, request, createdBy);
+
+        ArgumentCaptor<Ticket> ticketCaptor = ArgumentCaptor.forClass(Ticket.class);
+        verify(ticketRepository).save(ticketCaptor.capture());
+        assertThat(ticketCaptor.getValue().getAssignedTo()).isEqualTo(assigneeId);
     }
 
     @Test
@@ -178,6 +219,7 @@ class TicketServiceImplTest {
         UUID assigneeId = UUID.randomUUID();
         when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
                 .thenReturn(Optional.of(ticket));
+        when(authServiceClient.isWorkspaceMember(workspaceId, assigneeId)).thenReturn(true);
         when(ticketRepository.save(any(Ticket.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -188,6 +230,48 @@ class TicketServiceImplTest {
 
         assertThat(ticket.getAssignedTo()).isEqualTo(assigneeId);
         verify(ticketRepository).save(ticket);
+    }
+
+    @Test
+    void assignTicket_toNonMember_throwsAndDoesNotSave() {
+        UUID assigneeId = UUID.randomUUID();
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(authServiceClient.isWorkspaceMember(workspaceId, assigneeId)).thenReturn(false);
+
+        AssignTicketRequest request = new AssignTicketRequest();
+        request.setAssignedTo(assigneeId);
+
+        assertThatThrownBy(() -> ticketService.assignTicket(workspaceId, ticketId, request))
+                .isInstanceOf(InvalidAssigneeException.class);
+
+        verify(ticketRepository, never()).save(any(Ticket.class));
+    }
+
+    @Test
+    void assignTicket_membershipCheckUnavailable_throwsAndDoesNotSave() {
+        UUID assigneeId = UUID.randomUUID();
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(authServiceClient.isWorkspaceMember(workspaceId, assigneeId))
+                .thenThrow(new MembershipCheckUnavailableException("Auth service unavailable"));
+
+        AssignTicketRequest request = new AssignTicketRequest();
+        request.setAssignedTo(assigneeId);
+
+        assertThatThrownBy(() -> ticketService.assignTicket(workspaceId, ticketId, request))
+                .isInstanceOf(MembershipCheckUnavailableException.class);
+
+        verify(ticketRepository, never()).save(any(Ticket.class));
+    }
+
+    private CreateTicketRequest createRequest(UUID assigneeId) {
+        CreateTicketRequest request = new CreateTicketRequest();
+        request.setTitle("New ticket");
+        request.setDescription("Description");
+        request.setPriority(TicketPriority.HIGH);
+        request.setAssignedTo(assigneeId);
+        return request;
     }
 
     private void stubTicketMissingInWorkspace() {
