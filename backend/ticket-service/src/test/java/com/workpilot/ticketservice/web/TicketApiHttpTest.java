@@ -3,12 +3,15 @@ package com.workpilot.ticketservice.web;
 import com.workpilot.ticketservice.config.SecurityConfig;
 import com.workpilot.ticketservice.controller.MessageController;
 import com.workpilot.ticketservice.controller.TicketController;
+import com.workpilot.ticketservice.dto.PageResponse;
 import com.workpilot.ticketservice.dto.TicketResponse;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
+import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
 import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
 import com.workpilot.ticketservice.entity.TicketStatus;
+import com.workpilot.ticketservice.entity.TicketPriority;
 import com.workpilot.ticketservice.security.JsonAccessDeniedHandler;
 import com.workpilot.ticketservice.security.JsonAuthenticationEntryPoint;
 import com.workpilot.ticketservice.security.JwtAuthenticationFilter;
@@ -36,6 +39,10 @@ import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -104,6 +111,22 @@ class TicketApiHttpTest {
 
         assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
                 401, "Unauthorized", "Authentication is required", "/api/tickets");
+    }
+
+    @Test
+    void getTicketsWithInvalidStatusReturnsJsonBadRequest() throws Exception {
+        assertError(mockMvc.perform(get("/api/tickets")
+                        .queryParam("status", "BOGUS")
+                        .header("Authorization", validAuthorization())),
+                400, "Bad Request", "Invalid value for parameter 'status'", "/api/tickets");
+    }
+
+    @Test
+    void getTicketsWithInvalidAssigneeIdReturnsJsonBadRequest() throws Exception {
+        assertError(mockMvc.perform(get("/api/tickets")
+                        .queryParam("assignedTo", "not-a-uuid")
+                        .header("Authorization", validAuthorization())),
+                400, "Bad Request", "Invalid value for parameter 'assignedTo'", "/api/tickets");
     }
 
     @Test
@@ -328,7 +351,16 @@ class TicketApiHttpTest {
 
     @Test
     void unexpectedServiceFailureReturnsGenericJsonWithoutLeakingDetails() throws Exception {
-        when(ticketService.getAllTickets(any(UUID.class)))
+        when(ticketService.listTickets(
+                any(UUID.class),
+                any(UUID.class),
+                nullable(TicketStatus.class),
+                nullable(TicketPriority.class),
+                nullable(UUID.class),
+                anyBoolean(),
+                anyInt(),
+                anyInt(),
+                anyString()))
                 .thenThrow(new RuntimeException("secret internal detail"));
 
         ResultActions result = mockMvc.perform(get("/api/tickets")
@@ -341,16 +373,117 @@ class TicketApiHttpTest {
     }
 
     @Test
-    void getTicketsPassesWorkspaceFromTokenToService() throws Exception {
+    void getTicketsWithoutFiltersUsesTokenScopeAndDefaultPageResponse() throws Exception {
+        UUID userId = UUID.randomUUID();
         UUID workspaceId = UUID.randomUUID();
-        when(ticketService.getAllTickets(workspaceId)).thenReturn(List.<TicketResponse>of());
+        PageResponse<TicketResponse> response = new PageResponse<>(List.of(), 0, 20, 0, 0);
+        when(ticketService.listTickets(
+                workspaceId, userId, null, null, null, false, 0, 20, "createdAt,desc"))
+                .thenReturn(response);
 
         mockMvc.perform(get("/api/tickets")
-                        .header("Authorization", bearer(token(SECRET, UUID.randomUUID(), workspaceId,
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                "AGENT", System.currentTimeMillis() + 60_000L, true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isArray())
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.totalElements").value(0))
+                .andExpect(jsonPath("$.totalPages").value(0));
+
+        verify(ticketService).listTickets(
+                workspaceId, userId, null, null, null, false, 0, 20, "createdAt,desc");
+    }
+
+    @Test
+    void getTicketsWithStatusAndPriorityPassesEnumFilters() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        when(ticketService.listTickets(
+                workspaceId, userId, TicketStatus.OPEN, TicketPriority.HIGH,
+                null, false, 0, 20, "createdAt,desc"))
+                .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
+
+        mockMvc.perform(get("/api/tickets")
+                        .queryParam("status", "OPEN")
+                        .queryParam("priority", "HIGH")
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
                                 "AGENT", System.currentTimeMillis() + 60_000L, true))))
                 .andExpect(status().isOk());
 
-        verify(ticketService).getAllTickets(eq(workspaceId));
+        verify(ticketService).listTickets(
+                workspaceId, userId, TicketStatus.OPEN, TicketPriority.HIGH,
+                null, false, 0, 20, "createdAt,desc");
+    }
+
+    @Test
+    void getTicketsWithMinePassesCallerFromToken() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        when(ticketService.listTickets(
+                workspaceId, userId, null, null, null, true, 0, 20, "createdAt,desc"))
+                .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
+
+        mockMvc.perform(get("/api/tickets")
+                        .queryParam("mine", "true")
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                "AGENT", System.currentTimeMillis() + 60_000L, true))))
+                .andExpect(status().isOk());
+
+        verify(ticketService).listTickets(
+                workspaceId, userId, null, null, null, true, 0, 20, "createdAt,desc");
+    }
+
+    @Test
+    void getTicketsWithAssignedToPassesAssigneeFilter() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID assigneeId = UUID.randomUUID();
+        when(ticketService.listTickets(
+                workspaceId, userId, null, null, assigneeId, false, 0, 20, "createdAt,desc"))
+                .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
+
+        mockMvc.perform(get("/api/tickets")
+                        .queryParam("assignedTo", assigneeId.toString())
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                "AGENT", System.currentTimeMillis() + 60_000L, true))))
+                .andExpect(status().isOk());
+
+        verify(ticketService).listTickets(
+                workspaceId, userId, null, null, assigneeId, false, 0, 20, "createdAt,desc");
+    }
+
+    @Test
+    void getTicketsWithInvalidSizeReturnsJsonBadRequest() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        when(ticketService.listTickets(
+                workspaceId, userId, null, null, null, false, 0, 500, "createdAt,desc"))
+                .thenThrow(new InvalidQueryParameterException("Size must be between 1 and 100"));
+
+        assertError(mockMvc.perform(get("/api/tickets")
+                        .queryParam("size", "500")
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                "AGENT", System.currentTimeMillis() + 60_000L, true)))),
+                400, "Bad Request", "Size must be between 1 and 100", "/api/tickets");
+    }
+
+    @Test
+    void getTicketsWithUnsupportedSortReturnsJsonBadRequest() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        when(ticketService.listTickets(
+                workspaceId, userId, null, null, null, false, 0, 20, "priority,asc"))
+                .thenThrow(new InvalidQueryParameterException(
+                        "Unsupported sort field 'priority'. Allowed: createdAt, updatedAt, title"));
+
+        assertError(mockMvc.perform(get("/api/tickets")
+                        .queryParam("sort", "priority,asc")
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                "AGENT", System.currentTimeMillis() + 60_000L, true)))),
+                400, "Bad Request",
+                "Unsupported sort field 'priority'. Allowed: createdAt, updatedAt, title",
+                "/api/tickets");
     }
 
     @Test

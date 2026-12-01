@@ -83,6 +83,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return response(HttpStatus.NOT_FOUND, exception.getMessage(), request);
     }
 
+    @ExceptionHandler(InvalidQueryParameterException.class)
+    public ResponseEntity<ApiError> handleInvalidQueryParameter(
+            InvalidQueryParameterException exception,
+            HttpServletRequest request) {
+        return response(HttpStatus.BAD_REQUEST, exception.getMessage(), request);
+    }
+
     @ExceptionHandler(InvalidAssigneeException.class)
     public ResponseEntity<ApiError> handleInvalidAssignee(
             InvalidAssigneeException exception,

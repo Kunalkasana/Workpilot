@@ -4,16 +4,28 @@ import com.workpilot.ticketservice.client.AuthServiceClient;
 import com.workpilot.ticketservice.config.ModelMapperConfig;
 import com.workpilot.ticketservice.dto.AssignTicketRequest;
 import com.workpilot.ticketservice.dto.CreateTicketRequest;
+import com.workpilot.ticketservice.dto.PageResponse;
 import com.workpilot.ticketservice.dto.TicketResponse;
 import com.workpilot.ticketservice.dto.UpdateTicketRequest;
 import com.workpilot.ticketservice.entity.Ticket;
 import com.workpilot.ticketservice.entity.TicketPriority;
 import com.workpilot.ticketservice.entity.TicketStatus;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
+import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
 import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
 import com.workpilot.ticketservice.repository.TicketRepository;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -123,15 +135,154 @@ class TicketServiceImplTest {
     }
 
     @Test
-    void getAllTickets_returnsWorkspaceScopedTicketsWithoutCallingFindAll() {
-        when(ticketRepository.findAllByWorkspaceId(workspaceId)).thenReturn(List.of(ticket));
+    void listTickets_alwaysScopesByWorkspaceAndMapsPageMetadata() {
+        Pageable pageable = PageRequest.of(0, 20,
+                Sort.by(Sort.Direction.DESC, "createdAt")
+                        .and(Sort.by(Sort.Direction.ASC, "id")));
+        when(ticketRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(ticket), pageable, 41));
 
-        List<TicketResponse> responses = ticketService.getAllTickets(workspaceId);
+        PageResponse<TicketResponse> response = ticketService.listTickets(
+                workspaceId, createdBy, null, null, null, false, 0, 20, null);
 
-        assertThat(responses).hasSize(1);
-        assertThat(responses.get(0).getId()).isEqualTo(ticketId);
-        verify(ticketRepository).findAllByWorkspaceId(workspaceId);
-        verify(ticketRepository, never()).findAll();
+        assertThat(response.getContent()).hasSize(1);
+        assertThat(response.getContent().get(0).getId()).isEqualTo(ticketId);
+        assertThat(response.getPage()).isZero();
+        assertThat(response.getSize()).isEqualTo(20);
+        assertThat(response.getTotalElements()).isEqualTo(41);
+        assertThat(response.getTotalPages()).isEqualTo(3);
+
+        ArgumentCaptor<Specification<Ticket>> specificationCaptor =
+                ArgumentCaptor.forClass(Specification.class);
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(ticketRepository).findAll(specificationCaptor.capture(), pageableCaptor.capture());
+        assertThat(specificationCaptor.getValue()).isNotNull();
+        assertThat(pageableCaptor.getValue().getPageNumber()).isZero();
+        assertThat(pageableCaptor.getValue().getPageSize()).isEqualTo(20);
+        assertThat(pageableCaptor.getValue().getSort().getOrderFor("createdAt").getDirection())
+                .isEqualTo(Sort.Direction.DESC);
+        assertThat(pageableCaptor.getValue().getSort().getOrderFor("id").getDirection())
+                .isEqualTo(Sort.Direction.ASC);
+        verify(ticketRepository, never()).findAllByWorkspaceId(workspaceId);
+    }
+
+    @Test
+    void listTickets_mineUsesCallerAsAssigneeAndRetainsWorkspaceFilter() {
+        when(ticketRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+        UUID callerId = UUID.randomUUID();
+
+        ticketService.listTickets(workspaceId, callerId, null, null, null, true, 0, 20,
+                "createdAt,desc");
+
+        ArgumentCaptor<Specification<Ticket>> specificationCaptor =
+                ArgumentCaptor.forClass(Specification.class);
+        verify(ticketRepository).findAll(specificationCaptor.capture(), any(Pageable.class));
+        Root<Ticket> root = org.mockito.Mockito.mock(Root.class);
+        CriteriaQuery<?> query = org.mockito.Mockito.mock(CriteriaQuery.class);
+        CriteriaBuilder criteriaBuilder = org.mockito.Mockito.mock(CriteriaBuilder.class);
+        Path<Object> workspacePath = org.mockito.Mockito.mock(Path.class);
+        Path<Object> assignedToPath = org.mockito.Mockito.mock(Path.class);
+        when(root.<Object>get("workspaceId")).thenReturn(workspacePath);
+        when(root.<Object>get("assignedTo")).thenReturn(assignedToPath);
+
+        specificationCaptor.getValue().toPredicate(root, query, criteriaBuilder);
+
+        verify(criteriaBuilder).equal(workspacePath, workspaceId);
+        verify(criteriaBuilder).equal(assignedToPath, callerId);
+    }
+
+    @Test
+    void listTickets_combinesOptionalFiltersWithWorkspaceScope() {
+        when(ticketRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+        UUID assigneeId = UUID.randomUUID();
+
+        ticketService.listTickets(workspaceId, createdBy, TicketStatus.OPEN, TicketPriority.HIGH,
+                assigneeId, false, 0, 20, "createdAt,desc");
+
+        ArgumentCaptor<Specification<Ticket>> specificationCaptor =
+                ArgumentCaptor.forClass(Specification.class);
+        verify(ticketRepository).findAll(specificationCaptor.capture(), any(Pageable.class));
+        Root<Ticket> root = org.mockito.Mockito.mock(Root.class);
+        CriteriaQuery<?> query = org.mockito.Mockito.mock(CriteriaQuery.class);
+        CriteriaBuilder criteriaBuilder = org.mockito.Mockito.mock(CriteriaBuilder.class);
+        Path<Object> workspacePath = org.mockito.Mockito.mock(Path.class);
+        Path<Object> statusPath = org.mockito.Mockito.mock(Path.class);
+        Path<Object> priorityPath = org.mockito.Mockito.mock(Path.class);
+        Path<Object> assignedToPath = org.mockito.Mockito.mock(Path.class);
+        when(root.<Object>get("workspaceId")).thenReturn(workspacePath);
+        when(root.<Object>get("status")).thenReturn(statusPath);
+        when(root.<Object>get("priority")).thenReturn(priorityPath);
+        when(root.<Object>get("assignedTo")).thenReturn(assignedToPath);
+
+        specificationCaptor.getValue().toPredicate(root, query, criteriaBuilder);
+
+        verify(criteriaBuilder).equal(workspacePath, workspaceId);
+        verify(criteriaBuilder).equal(statusPath, TicketStatus.OPEN);
+        verify(criteriaBuilder).equal(priorityPath, TicketPriority.HIGH);
+        verify(criteriaBuilder).equal(assignedToPath, assigneeId);
+    }
+
+    @Test
+    void listTickets_rejectsMineTogetherWithAssignedTo() {
+        UUID assigneeId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> ticketService.listTickets(
+                workspaceId, createdBy, null, null, assigneeId, true, 0, 20,
+                "createdAt,desc"))
+                .isInstanceOf(InvalidQueryParameterException.class)
+                .hasMessage("Use either 'mine' or 'assignedTo', not both");
+    }
+
+    @Test
+    void listTickets_rejectsInvalidPageAndSize() {
+        assertThatThrownBy(() -> ticketService.listTickets(
+                workspaceId, createdBy, null, null, null, false, -1, 20,
+                "createdAt,desc"))
+                .isInstanceOf(InvalidQueryParameterException.class)
+                .hasMessage("Page must be greater than or equal to 0");
+        assertThatThrownBy(() -> ticketService.listTickets(
+                workspaceId, createdBy, null, null, null, false, 0, 0,
+                "createdAt,desc"))
+                .isInstanceOf(InvalidQueryParameterException.class)
+                .hasMessage("Size must be between 1 and 100");
+        assertThatThrownBy(() -> ticketService.listTickets(
+                workspaceId, createdBy, null, null, null, false, 0, 101,
+                "createdAt,desc"))
+                .isInstanceOf(InvalidQueryParameterException.class)
+                .hasMessage("Size must be between 1 and 100");
+    }
+
+    @Test
+    void listTickets_rejectsUnsupportedSortField() {
+        assertThatThrownBy(() -> ticketService.listTickets(
+                workspaceId, createdBy, null, null, null, false, 0, 20,
+                "priority,asc"))
+                .isInstanceOf(InvalidQueryParameterException.class)
+                .hasMessage("Unsupported sort field 'priority'. Allowed: createdAt, updatedAt, title");
+    }
+
+    @Test
+    void listTickets_acceptsSortDirectionsCaseInsensitivelyAndAddsIdTieBreaker() {
+        when(ticketRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        ticketService.listTickets(workspaceId, createdBy, null, null, null, false, 0, 20,
+                "title,asc");
+        ticketService.listTickets(workspaceId, createdBy, null, null, null, false, 0, 20,
+                "createdAt,DESC");
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(ticketRepository, org.mockito.Mockito.times(2))
+                .findAll(any(Specification.class), pageableCaptor.capture());
+        assertThat(pageableCaptor.getAllValues().get(0).getSort().getOrderFor("title").getDirection())
+                .isEqualTo(Sort.Direction.ASC);
+        assertThat(pageableCaptor.getAllValues().get(1).getSort().getOrderFor("createdAt").getDirection())
+                .isEqualTo(Sort.Direction.DESC);
+        assertThat(pageableCaptor.getAllValues())
+                .allSatisfy(page -> assertThat(page.getSort().getOrderFor("id").getDirection())
+                        .isEqualTo(Sort.Direction.ASC));
     }
 
     @Test

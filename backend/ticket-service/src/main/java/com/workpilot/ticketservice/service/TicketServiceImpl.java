@@ -1,9 +1,11 @@
 package com.workpilot.ticketservice.service;
 
 import com.workpilot.ticketservice.dto.CreateTicketRequest;
+import com.workpilot.ticketservice.dto.PageResponse;
 import com.workpilot.ticketservice.dto.TicketResponse;
 import com.workpilot.ticketservice.dto.UpdateTicketRequest;
 import com.workpilot.ticketservice.repository.TicketRepository;
+import com.workpilot.ticketservice.repository.TicketSpecifications;
 import org.modelmapper.ModelMapper;
 import org.springframework.stereotype.Service;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
@@ -14,8 +16,17 @@ import com.workpilot.ticketservice.client.AuthServiceClient;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
 import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.entity.TicketStatus;
+import com.workpilot.ticketservice.entity.TicketPriority;
+import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import java.util.UUID;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class TicketServiceImpl implements TicketService {
@@ -64,13 +75,89 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
-    public List<TicketResponse> getAllTickets(UUID workspaceId) {
+    public PageResponse<TicketResponse> listTickets(
+            UUID workspaceId,
+            UUID callerId,
+            TicketStatus status,
+            TicketPriority priority,
+            UUID assignedTo,
+            boolean mine,
+            int page,
+            int size,
+            String sort) {
 
-        List<Ticket> tickets = ticketRepository.findAllByWorkspaceId(workspaceId);
+        if (mine && assignedTo != null) {
+            throw new InvalidQueryParameterException(
+                    "Use either 'mine' or 'assignedTo', not both");
+        }
+        if (page < 0) {
+            throw new InvalidQueryParameterException("Page must be greater than or equal to 0");
+        }
+        if (size < 1 || size > 100) {
+            throw new InvalidQueryParameterException("Size must be between 1 and 100");
+        }
 
-        return tickets.stream()
+        Sort requestedSort = parseSort(sort);
+        List<Specification<Ticket>> specifications = new ArrayList<>();
+        specifications.add(TicketSpecifications.belongsToWorkspace(workspaceId));
+        if (status != null) {
+            specifications.add(TicketSpecifications.hasStatus(status));
+        }
+        if (priority != null) {
+            specifications.add(TicketSpecifications.hasPriority(priority));
+        }
+        if (mine) {
+            specifications.add(TicketSpecifications.assignedTo(callerId));
+        } else if (assignedTo != null) {
+            specifications.add(TicketSpecifications.assignedTo(assignedTo));
+        }
+
+        Pageable pageable = PageRequest.of(page, size, requestedSort);
+        Page<Ticket> result = ticketRepository.findAll(
+                Specification.allOf(specifications),
+                pageable
+        );
+        List<TicketResponse> content = result.getContent().stream()
                 .map(ticket -> modelMapper.map(ticket, TicketResponse.class))
                 .toList();
+
+        return new PageResponse<>(
+                content,
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements(),
+                result.getTotalPages()
+        );
+    }
+
+    private Sort parseSort(String sort) {
+        String value = sort == null ? "createdAt,desc" : sort;
+        String[] parts = value.split(",", -1);
+        if (parts.length != 2) {
+            throw new InvalidQueryParameterException(
+                    "Sort must use the format 'field,direction'");
+        }
+
+        String field = parts[0].trim();
+        if (!List.of("createdAt", "updatedAt", "title").contains(field)) {
+            throw new InvalidQueryParameterException(
+                    "Unsupported sort field '" + field
+                            + "'. Allowed: createdAt, updatedAt, title");
+        }
+
+        String directionValue = parts[1].trim().toLowerCase(Locale.ROOT);
+        Sort.Direction direction;
+        if ("asc".equals(directionValue)) {
+            direction = Sort.Direction.ASC;
+        } else if ("desc".equals(directionValue)) {
+            direction = Sort.Direction.DESC;
+        } else {
+            throw new InvalidQueryParameterException(
+                    "Unsupported sort direction '" + parts[1].trim()
+                            + "'. Allowed: asc, desc");
+        }
+
+        return Sort.by(direction, field).and(Sort.by(Sort.Direction.ASC, "id"));
     }
 
     @Override

@@ -4,8 +4,9 @@ import com.workpilot.ticketservice.dto.CreateTicketRequest;
 import com.workpilot.ticketservice.dto.UpdateTicketRequest;
 import com.workpilot.ticketservice.dto.TicketResponse;
 import com.workpilot.ticketservice.dto.AssignTicketRequest;
+import com.workpilot.ticketservice.dto.PageResponse;
+import com.workpilot.ticketservice.entity.TicketPriority;
 import com.workpilot.ticketservice.entity.TicketStatus;
-import java.util.List;
 import java.util.UUID;
 
 public interface TicketService {
@@ -14,7 +15,16 @@ public interface TicketService {
 
     TicketResponse getTicketById(UUID workspaceId, UUID ticketId);
 
-    List<TicketResponse> getAllTickets(UUID workspaceId);
+    PageResponse<TicketResponse> listTickets(
+            UUID workspaceId,
+            UUID callerId,
+            TicketStatus status,
+            TicketPriority priority,
+            UUID assignedTo,
+            boolean mine,
+            int page,
+            int size,
+            String sort);
 
     TicketResponse updateTicket(UUID workspaceId, UUID ticketId, UpdateTicketRequest request);
 
