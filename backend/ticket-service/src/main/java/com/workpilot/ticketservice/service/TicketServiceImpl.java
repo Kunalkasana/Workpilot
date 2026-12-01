@@ -12,6 +12,8 @@ import com.workpilot.ticketservice.dto.AssignTicketRequest;
 import org.springframework.transaction.annotation.Transactional;
 import com.workpilot.ticketservice.client.AuthServiceClient;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
+import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
+import com.workpilot.ticketservice.entity.TicketStatus;
 import java.util.UUID;
 import java.util.List;
 
@@ -83,6 +85,18 @@ public class TicketServiceImpl implements TicketService {
 
         Ticket updatedTicket = ticketRepository.save(ticket);
 
+        return modelMapper.map(updatedTicket, TicketResponse.class);
+    }
+
+    @Override
+    public TicketResponse updateStatus(UUID workspaceId, UUID ticketId, TicketStatus newStatus) {
+        Ticket ticket = findTicket(workspaceId, ticketId);
+        if (!ticket.getStatus().canTransitionTo(newStatus)) {
+            throw new InvalidStatusTransitionException(ticket.getStatus(), newStatus);
+        }
+
+        ticket.setStatus(newStatus);
+        Ticket updatedTicket = ticketRepository.save(ticket);
         return modelMapper.map(updatedTicket, TicketResponse.class);
     }
 

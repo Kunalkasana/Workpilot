@@ -1,7 +1,9 @@
 package com.workpilot.ticketservice.security;
 
 import com.workpilot.ticketservice.exception.WorkspaceContextRequiredException;
+import com.workpilot.ticketservice.exception.InsufficientRoleException;
 
+import java.util.Arrays;
 import java.util.UUID;
 
 public record AuthenticatedUser(UUID userId, String email, UUID workspaceId, String role) {
@@ -13,5 +15,11 @@ public record AuthenticatedUser(UUID userId, String email, UUID workspaceId, Str
             );
         }
         return workspaceId;
+    }
+
+    public void requireAnyRole(String... allowedRoles) {
+        if (role == null || Arrays.stream(allowedRoles).noneMatch(role::equals)) {
+            throw new InsufficientRoleException();
+        }
     }
 }

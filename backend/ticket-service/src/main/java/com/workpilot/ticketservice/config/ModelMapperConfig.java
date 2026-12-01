@@ -25,6 +25,7 @@ public class ModelMapperConfig {
                     mapper.skip(Ticket::setCreatedBy);
                     mapper.skip(Ticket::setCreatedAt);
                     mapper.skip(Ticket::setUpdatedAt);
+                    mapper.skip(Ticket::setStatus);
                 });
 
         return modelMapper;

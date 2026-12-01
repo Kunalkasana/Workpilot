@@ -10,6 +10,7 @@ import com.workpilot.ticketservice.entity.Ticket;
 import com.workpilot.ticketservice.entity.TicketPriority;
 import com.workpilot.ticketservice.entity.TicketStatus;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
+import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
 import com.workpilot.ticketservice.repository.TicketRepository;
@@ -201,17 +202,53 @@ class TicketServiceImplTest {
 
         UpdateTicketRequest request = new UpdateTicketRequest();
         request.setTitle("Updated ticket");
-        request.setStatus(TicketStatus.IN_PROGRESS);
         request.setPriority(TicketPriority.HIGH);
 
         ticketService.updateTicket(workspaceId, ticketId, request);
 
         assertThat(ticket.getTitle()).isEqualTo("Updated ticket");
-        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.OPEN);
         assertThat(ticket.getPriority()).isEqualTo(TicketPriority.HIGH);
         assertThat(ticket.getWorkspaceId()).isEqualTo(workspaceId);
         assertThat(ticket.getCreatedBy()).isEqualTo(createdBy);
         assertThat(ticket.getId()).isEqualTo(ticketId);
+    }
+
+    @Test
+    void updateStatus_validTransition_savesAndReturnsNewStatus() {
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        TicketResponse response = ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS);
+
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        assertThat(response.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        verify(ticketRepository).save(ticket);
+    }
+
+    @Test
+    void updateStatus_invalidTransition_throwsAndDoesNotSave() {
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+
+        assertThatThrownBy(() -> ticketService.updateStatus(workspaceId, ticketId, TicketStatus.RESOLVED))
+                .isInstanceOf(InvalidStatusTransitionException.class)
+                .hasMessage("Cannot change status from OPEN to RESOLVED. Allowed: IN_PROGRESS, CLOSED");
+
+        verify(ticketRepository, never()).save(any(Ticket.class));
+    }
+
+    @Test
+    void updateStatus_ticketFromAnotherWorkspace_throwsNotFound() {
+        stubTicketMissingInWorkspace();
+
+        assertThatThrownBy(() -> ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS))
+                .isInstanceOf(TicketNotFoundException.class)
+                .hasMessage("Ticket not found with ID: " + ticketId);
+
+        verifyNoTicketMutation();
     }
 
     @Test

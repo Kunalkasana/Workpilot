@@ -1,7 +1,6 @@
 package com.workpilot.ticketservice.dto;
 
 import com.workpilot.ticketservice.entity.TicketPriority;
-import com.workpilot.ticketservice.entity.TicketStatus;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -14,9 +13,6 @@ public class UpdateTicketRequest {
 
     @Size(max = 2000, message = "Description cannot exceed 2000 characters")
     private String description;
-
-    @NotNull(message = "Status is required")
-    private TicketStatus status;
 
     @NotNull(message = "Priority is required")
     private TicketPriority priority;
@@ -37,14 +33,6 @@ public class UpdateTicketRequest {
 
     public void setDescription(String description) {
         this.description = description;
-    }
-
-    public TicketStatus getStatus() {
-        return status;
-    }
-
-    public void setStatus(TicketStatus status) {
-        this.status = status;
     }
 
     public TicketPriority getPriority() {

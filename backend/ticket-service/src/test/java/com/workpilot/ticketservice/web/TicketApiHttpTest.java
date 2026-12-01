@@ -5,8 +5,10 @@ import com.workpilot.ticketservice.controller.MessageController;
 import com.workpilot.ticketservice.controller.TicketController;
 import com.workpilot.ticketservice.dto.TicketResponse;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
+import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
+import com.workpilot.ticketservice.entity.TicketStatus;
 import com.workpilot.ticketservice.security.JsonAccessDeniedHandler;
 import com.workpilot.ticketservice.security.JsonAuthenticationEntryPoint;
 import com.workpilot.ticketservice.security.JwtAuthenticationFilter;
@@ -21,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -34,11 +37,14 @@ import java.util.UUID;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -195,6 +201,110 @@ class TicketApiHttpTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"assignedTo\":\"" + UUID.randomUUID() + "\"}")),
                 400, "Bad Request", "The assignee is not a member of this workspace", path);
+    }
+
+    @Test
+    void updateStatusAsAgentWithValidTransitionReturnsOk() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID ticketId = UUID.randomUUID();
+        TicketResponse response = new TicketResponse();
+        response.setStatus(TicketStatus.IN_PROGRESS);
+        when(ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS))
+                .thenReturn(response);
+        String path = "/api/tickets/" + ticketId + "/status";
+        String authorization = bearer(token(SECRET, UUID.randomUUID(), workspaceId, "AGENT",
+                System.currentTimeMillis() + 60_000L, true));
+
+        mockMvc.perform(patch(path)
+                        .header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"IN_PROGRESS\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+
+        verify(ticketService).updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS);
+    }
+
+    @Test
+    void updateStatusWithInvalidTransitionReturnsJsonBadRequest() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId + "/status";
+        when(ticketService.updateStatus(any(UUID.class), eq(ticketId), eq(TicketStatus.RESOLVED)))
+                .thenThrow(new InvalidStatusTransitionException(TicketStatus.OPEN, TicketStatus.RESOLVED));
+
+        assertError(mockMvc.perform(patch(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"RESOLVED\"}")),
+                400, "Bad Request",
+                "Cannot change status from OPEN to RESOLVED. Allowed: IN_PROGRESS, CLOSED", path);
+    }
+
+    @Test
+    void updateStatusAsCustomerReturnsForbiddenWithoutCallingService() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId + "/status";
+        String authorization = bearer(token(SECRET, UUID.randomUUID(), UUID.randomUUID(), "CUSTOMER",
+                System.currentTimeMillis() + 60_000L, true));
+
+        assertError(mockMvc.perform(patch(path)
+                        .header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"IN_PROGRESS\"}")),
+                403, "Forbidden", "Your role is not allowed to perform this action", path);
+
+        verifyNoInteractions(ticketService);
+    }
+
+    @Test
+    void updateStatusWithoutStatusReturnsFieldError() throws Exception {
+        String path = "/api/tickets/" + UUID.randomUUID() + "/status";
+
+        mockMvc.perform(patch(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.path").value(path))
+                .andExpect(jsonPath("$.fieldErrors.status").value("Status is required"));
+    }
+
+    @Test
+    void updateStatusServiceAccessDeniedReturnsJsonForbidden() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId + "/status";
+        when(ticketService.updateStatus(any(UUID.class), eq(ticketId), eq(TicketStatus.IN_PROGRESS)))
+                .thenThrow(new AccessDeniedException("internal security detail"));
+
+        assertError(mockMvc.perform(patch(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"IN_PROGRESS\"}")),
+                403, "Forbidden", "Your role is not allowed to perform this action", path);
+    }
+
+    @Test
+    void updateTicketWithoutStatusStillReturnsOk() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        TicketResponse response = new TicketResponse();
+        response.setStatus(TicketStatus.OPEN);
+        when(ticketService.updateTicket(any(UUID.class), eq(ticketId), any()))
+                .thenReturn(response);
+        String path = "/api/tickets/" + ticketId;
+
+        mockMvc.perform(put(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Updated title\",\"description\":\"Updated description\","
+                                + "\"priority\":\"HIGH\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("OPEN"));
+
+        verify(ticketService).updateTicket(any(UUID.class), eq(ticketId), any());
     }
 
     @Test

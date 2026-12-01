@@ -19,6 +19,7 @@ import com.workpilot.ticketservice.dto.UpdateTicketRequest;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import com.workpilot.ticketservice.dto.AssignTicketRequest;
+import com.workpilot.ticketservice.dto.UpdateTicketStatusRequest;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
@@ -91,6 +92,19 @@ public class TicketController {
 
         TicketResponse response =
                 ticketService.assignTicket(workspaceId, id, request);
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PatchMapping("/{id}/status")
+    public ResponseEntity<TicketResponse> updateTicketStatus(
+            @PathVariable UUID id,
+            @Valid @RequestBody UpdateTicketStatusRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        user.requireAnyRole("OWNER", "ADMIN", "AGENT");
+        UUID workspaceId = user.requireWorkspaceId();
+
+        TicketResponse response = ticketService.updateStatus(workspaceId, id, request.getStatus());
 
         return ResponseEntity.ok(response);
     }
