@@ -1,0 +1,306 @@
+package com.workpilot.ticketservice.web;
+
+import com.workpilot.ticketservice.config.SecurityConfig;
+import com.workpilot.ticketservice.controller.MessageController;
+import com.workpilot.ticketservice.controller.TicketController;
+import com.workpilot.ticketservice.dto.TicketResponse;
+import com.workpilot.ticketservice.exception.InvalidAssigneeException;
+import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
+import com.workpilot.ticketservice.exception.TicketNotFoundException;
+import com.workpilot.ticketservice.security.JsonAccessDeniedHandler;
+import com.workpilot.ticketservice.security.JsonAuthenticationEntryPoint;
+import com.workpilot.ticketservice.security.JwtAuthenticationFilter;
+import com.workpilot.ticketservice.security.JwtTokenParser;
+import com.workpilot.ticketservice.service.ConversationService;
+import com.workpilot.ticketservice.service.TicketService;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+import javax.crypto.SecretKey;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.assertj.core.api.Assertions.assertThat;
+
+@WebMvcTest(controllers = {TicketController.class, MessageController.class})
+@Import({
+        SecurityConfig.class,
+        JwtAuthenticationFilter.class,
+        JwtTokenParser.class,
+        JsonAuthenticationEntryPoint.class,
+        JsonAccessDeniedHandler.class
+})
+@TestPropertySource(properties = "jwt.secret=d29ya3BpbG90LXVuaXQtdGVzdC1zZWNyZXQta2V5LTAwMDEtcGFkZGVk")
+class TicketApiHttpTest {
+
+    private static final String SECRET =
+            "d29ya3BpbG90LXVuaXQtdGVzdC1zZWNyZXQta2V5LTAwMDEtcGFkZGVk";
+    private static final String OTHER_SECRET =
+            "YW5vdGhlci1jb21wbGV0ZWx5LWRpZmZlcmVudC1rZXktMDAwMi1wYWRkZWQ=";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private TicketService ticketService;
+
+    @MockitoBean
+    private ConversationService conversationService;
+
+    @Test
+    void getTicketsWithoutAuthorizationReturnsJsonUnauthorized() throws Exception {
+        assertError(mockMvc.perform(get("/api/tickets")), 401, "Unauthorized",
+                "Authentication is required", "/api/tickets");
+    }
+
+    @Test
+    void getTicketsWithExpiredTokenReturnsJsonUnauthorized() throws Exception {
+        String token = token(SECRET, UUID.randomUUID(), UUID.randomUUID(), "AGENT",
+                System.currentTimeMillis() - 60_000L, true);
+
+        assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
+                401, "Unauthorized", "Authentication is required", "/api/tickets");
+    }
+
+    @Test
+    void getTicketsWithWrongSignatureReturnsJsonUnauthorized() throws Exception {
+        String token = token(OTHER_SECRET, UUID.randomUUID(), UUID.randomUUID(), "AGENT",
+                System.currentTimeMillis() + 60_000L, true);
+
+        assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
+                401, "Unauthorized", "Authentication is required", "/api/tickets");
+    }
+
+    @Test
+    void getTicketsWithTokenWithoutExpirationReturnsJsonUnauthorized() throws Exception {
+        String token = token(SECRET, UUID.randomUUID(), UUID.randomUUID(), "AGENT", null, false);
+
+        assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
+                401, "Unauthorized", "Authentication is required", "/api/tickets");
+    }
+
+    @Test
+    void getTicketsWithoutWorkspaceClaimReturnsJsonForbidden() throws Exception {
+        String token = token(SECRET, UUID.randomUUID(), null, "AGENT",
+                System.currentTimeMillis() + 60_000L, true);
+
+        assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
+                403, "Forbidden",
+                "No active workspace. Log in again or switch to a workspace.", "/api/tickets");
+    }
+
+    @Test
+    void getTicketWithNonUuidIdReturnsJsonBadRequest() throws Exception {
+        String path = "/api/tickets/abc";
+
+        ResultActions result = mockMvc.perform(get(path).header("Authorization", validAuthorization()));
+
+        assertError(result, 400, "Bad Request", "Invalid value for parameter 'id'", path);
+        String body = result.andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("MethodArgumentTypeMismatchException", "java.lang");
+    }
+
+    @Test
+    void createTicketWithMalformedJsonReturnsJsonBadRequest() throws Exception {
+        String path = "/api/tickets";
+
+        assertError(mockMvc.perform(post(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":")),
+                400, "Bad Request", "Malformed or unreadable request body", path);
+    }
+
+    @Test
+    void createTicketWithInvalidPriorityDoesNotEchoInvalidValue() throws Exception {
+        String path = "/api/tickets";
+
+        ResultActions result = mockMvc.perform(post(path)
+                .header("Authorization", validAuthorization())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"Example\",\"priority\":\"SECRET_PRIORITY\"}"));
+
+        assertError(result, 400, "Bad Request", "Malformed or unreadable request body", path);
+        assertThat(result.andReturn().getResponse().getContentAsString())
+                .doesNotContain("SECRET_PRIORITY");
+    }
+
+    @Test
+    void createTicketWithMissingFieldsReturnsFieldErrors() throws Exception {
+        String path = "/api/tickets";
+
+        mockMvc.perform(post(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.path").value(path))
+                .andExpect(jsonPath("$.fieldErrors.title").exists())
+                .andExpect(jsonPath("$.fieldErrors.priority").exists());
+    }
+
+    @Test
+    void deleteCollectionPathReturnsMethodNotAllowedJsonContract() throws Exception {
+        String path = "/api/tickets";
+
+        assertError(mockMvc.perform(delete(path).header("Authorization", validAuthorization())),
+                405, "Method Not Allowed", "HTTP method is not supported", path);
+    }
+
+    @Test
+    void missingTicketReturnsJsonNotFound() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId;
+        when(ticketService.getTicketById(any(UUID.class), eq(ticketId)))
+                .thenThrow(new TicketNotFoundException("Ticket not found"));
+
+        assertError(mockMvc.perform(get(path).header("Authorization", validAuthorization())),
+                404, "Not Found", "Ticket not found", path);
+    }
+
+    @Test
+    void assigningInvalidAssigneeReturnsJsonBadRequest() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId + "/assign";
+        when(ticketService.assignTicket(any(UUID.class), eq(ticketId), any()))
+                .thenThrow(new InvalidAssigneeException("internal assignee detail"));
+
+        assertError(mockMvc.perform(patch(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assignedTo\":\"" + UUID.randomUUID() + "\"}")),
+                400, "Bad Request", "The assignee is not a member of this workspace", path);
+    }
+
+    @Test
+    void membershipCheckFailureReturnsGenericJsonServiceUnavailable() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId + "/assign";
+        when(ticketService.assignTicket(any(UUID.class), eq(ticketId), any()))
+                .thenThrow(new MembershipCheckUnavailableException(
+                        "membership unavailable", new IllegalStateException("cause secret")));
+
+        ResultActions result = mockMvc.perform(patch(path)
+                .header("Authorization", validAuthorization())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"assignedTo\":\"" + UUID.randomUUID() + "\"}"));
+
+        assertError(result, 503, "Service Unavailable",
+                "Unable to verify the assignee right now. Please try again later.", path);
+        assertThat(result.andReturn().getResponse().getContentAsString())
+                .doesNotContain("cause secret");
+    }
+
+    @Test
+    void unexpectedServiceFailureReturnsGenericJsonWithoutLeakingDetails() throws Exception {
+        when(ticketService.getAllTickets(any(UUID.class)))
+                .thenThrow(new RuntimeException("secret internal detail"));
+
+        ResultActions result = mockMvc.perform(get("/api/tickets")
+                .header("Authorization", validAuthorization()));
+
+        assertError(result, 500, "Internal Server Error",
+                "An unexpected error occurred", "/api/tickets");
+        assertThat(result.andReturn().getResponse().getContentAsString())
+                .doesNotContain("secret internal detail");
+    }
+
+    @Test
+    void getTicketsPassesWorkspaceFromTokenToService() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        when(ticketService.getAllTickets(workspaceId)).thenReturn(List.<TicketResponse>of());
+
+        mockMvc.perform(get("/api/tickets")
+                        .header("Authorization", bearer(token(SECRET, UUID.randomUUID(), workspaceId,
+                                "AGENT", System.currentTimeMillis() + 60_000L, true))))
+                .andExpect(status().isOk());
+
+        verify(ticketService).getAllTickets(eq(workspaceId));
+    }
+
+    @Test
+    void addMessageWithBlankContentReturnsFieldError() throws Exception {
+        String path = "/api/tickets/" + UUID.randomUUID() + "/messages";
+
+        mockMvc.perform(post(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.path").value(path))
+                .andExpect(jsonPath("$.fieldErrors.content").exists());
+    }
+
+    private void assertError(
+            ResultActions result,
+            int statusCode,
+            String error,
+            String message,
+            String path) throws Exception {
+        result.andExpect(status().is(statusCode))
+                .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                .andExpect(jsonPath("$.status").value(statusCode))
+                .andExpect(jsonPath("$.error").value(error))
+                .andExpect(jsonPath("$.message").value(message))
+                .andExpect(jsonPath("$.path").value(path));
+    }
+
+    private String validAuthorization() {
+        return bearer(token(SECRET, UUID.randomUUID(), UUID.randomUUID(), "AGENT",
+                System.currentTimeMillis() + 60_000L, true));
+    }
+
+    private String bearer(String token) {
+        return "Bearer " + token;
+    }
+
+    private String token(
+            String secret,
+            UUID userId,
+            UUID workspaceId,
+            String role,
+            Long expirationMillis,
+            boolean includeExpiration) {
+        SecretKey key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(secret));
+        var builder = Jwts.builder()
+                .subject(userId.toString())
+                .claim("email", "http-test@example.com")
+                .claim("role", role);
+        if (workspaceId != null) {
+            builder.claim("workspaceId", workspaceId.toString());
+        }
+        if (includeExpiration) {
+            builder.expiration(new Date(expirationMillis));
+        }
+        return builder.signWith(key).compact();
+    }
+}
