@@ -1,84 +1,149 @@
 package com.workpilot.authservice.exception;
 
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import com.workpilot.authservice.exception.InvalidCredentialsException;
-import org.springframework.web.bind.MethodArgumentNotValidException;
-import java.util.HashMap;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestControllerAdvice
-public class GlobalExceptionHandler {
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
-    @ExceptionHandler(EmailAlreadyExistsException.class)
-    public ResponseEntity<Map<String, String>> handleEmailAlreadyExists(EmailAlreadyExistsException exception) {
+    private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-        Map<String, String> response = Map.of(
-                "error", "Email already registered",
-                "message", exception.getMessage()
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(
+            Exception exception,
+            Object body,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+
+        String message = standardExceptionMessage(exception);
+        ApiError error = ApiError.from(
+                HttpStatus.valueOf(status.value()),
+                message,
+                requestPath(request)
         );
 
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+        return new ResponseEntity<>(error, headers, status);
     }
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, String>> handleValidationErrors(MethodArgumentNotValidException exception) {
-        Map<String, String> errors = new HashMap<>();
-        exception.getBindingResult().getFieldErrors()
-                .forEach(error ->
-                        errors.put(error.getField(), error.getDefaultMessage())
-                );
 
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(errors);
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException exception,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        for (FieldError fieldError : exception.getBindingResult().getFieldErrors()) {
+            fieldErrors.put(
+                    fieldError.getField(),
+                    fieldError.getDefaultMessage() == null
+                            ? "Invalid value"
+                            : fieldError.getDefaultMessage()
+            );
+        }
+
+        ApiError error = ApiError.from(HttpStatus.BAD_REQUEST, "Validation failed", requestPath(request));
+        error.setFieldErrors(fieldErrors);
+        return new ResponseEntity<>(error, headers, HttpStatus.BAD_REQUEST);
+    }
+
+    @ExceptionHandler(EmailAlreadyExistsException.class)
+    public ResponseEntity<ApiError> handleEmailAlreadyExists(
+            EmailAlreadyExistsException exception,
+            HttpServletRequest request) {
+        return response(HttpStatus.CONFLICT, exception.getMessage(), request);
     }
 
     @ExceptionHandler(InvalidCredentialsException.class)
-    public ResponseEntity<Map<String, String>> handleInvalidCredentials(
-            InvalidCredentialsException exception) {
-
-        Map<String, String> response = Map.of(
-                "error", "Unauthorized",
-                "message", exception.getMessage()
-        );
-
-        return ResponseEntity
-                .status(HttpStatus.UNAUTHORIZED)
-                .body(response);
+    public ResponseEntity<ApiError> handleInvalidCredentials(
+            InvalidCredentialsException exception,
+            HttpServletRequest request) {
+        return response(HttpStatus.UNAUTHORIZED, exception.getMessage(), request);
     }
+
     @ExceptionHandler({WorkspaceNotFoundException.class, UserNotFoundException.class})
-    public ResponseEntity<Map<String, String>> handleNotFound(RuntimeException exception) {
-
-        Map<String, String> response = Map.of(
-                "error", "Not Found",
-                "message", exception.getMessage()
-        );
-
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(response);
+    public ResponseEntity<ApiError> handleNotFound(
+            RuntimeException exception,
+            HttpServletRequest request) {
+        return response(HttpStatus.NOT_FOUND, exception.getMessage(), request);
     }
 
     @ExceptionHandler(MemberAlreadyExistsException.class)
-    public ResponseEntity<Map<String, String>> handleMemberAlreadyExists(
-            MemberAlreadyExistsException exception) {
-
-        Map<String, String> response = Map.of(
-                "error", "Conflict",
-                "message", exception.getMessage()
-        );
-
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+    public ResponseEntity<ApiError> handleMemberAlreadyExists(
+            MemberAlreadyExistsException exception,
+            HttpServletRequest request) {
+        return response(HttpStatus.CONFLICT, exception.getMessage(), request);
     }
 
     @ExceptionHandler(InsufficientPermissionException.class)
-    public ResponseEntity<Map<String, String>> handleInsufficientPermission(
-            InsufficientPermissionException exception) {
-
-        Map<String, String> response = Map.of(
-                "error", "Forbidden",
-                "message", exception.getMessage()
-        );
-
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(response);
+    public ResponseEntity<ApiError> handleInsufficientPermission(
+            InsufficientPermissionException exception,
+            HttpServletRequest request) {
+        return response(HttpStatus.FORBIDDEN, exception.getMessage(), request);
     }
 
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiError> handleUnexpectedException(
+            Exception exception,
+            HttpServletRequest request) {
+        logger.error("Unexpected exception while handling request", exception);
+        return response(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred", request);
+    }
+
+    private ResponseEntity<ApiError> response(
+            HttpStatus status,
+            String message,
+            HttpServletRequest request) {
+        return ResponseEntity.status(status)
+                .body(ApiError.from(status, message, request.getRequestURI()));
+    }
+
+    private String requestPath(WebRequest request) {
+        return ((ServletWebRequest) request).getRequest().getRequestURI();
+    }
+
+    private String standardExceptionMessage(Exception exception) {
+        if (exception instanceof HttpMessageNotReadableException) {
+            return "Malformed or unreadable request body";
+        }
+        if (exception instanceof MethodArgumentTypeMismatchException mismatch) {
+            return "Invalid value for parameter '" + mismatch.getName() + "'";
+        }
+        if (exception instanceof MissingServletRequestParameterException missingParameter) {
+            return "Missing required parameter '" + missingParameter.getParameterName() + "'";
+        }
+        if (exception instanceof HttpRequestMethodNotSupportedException) {
+            return "HTTP method is not supported";
+        }
+        if (exception instanceof HttpMediaTypeNotSupportedException) {
+            return "Unsupported media type";
+        }
+        if (exception instanceof NoResourceFoundException || exception instanceof NoHandlerFoundException) {
+            return "Resource not found";
+        }
+        return "Invalid request";
+    }
 }

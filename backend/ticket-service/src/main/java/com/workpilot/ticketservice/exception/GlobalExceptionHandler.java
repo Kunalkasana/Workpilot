@@ -1,104 +1,154 @@
 package com.workpilot.ticketservice.exception;
 
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
 import java.util.LinkedHashMap;
-import java.util.stream.Collectors;
-import java.time.LocalDateTime;
 import java.util.Map;
 
 @RestControllerAdvice
-public class GlobalExceptionHandler {
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(
+            Exception exception,
+            Object body,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+
+        ApiError error = ApiError.from(
+                HttpStatus.valueOf(status.value()),
+                standardExceptionMessage(exception),
+                requestPath(request)
+        );
+        return new ResponseEntity<>(error, headers, status);
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException exception,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        for (FieldError fieldError : exception.getBindingResult().getFieldErrors()) {
+            fieldErrors.put(
+                    fieldError.getField(),
+                    fieldError.getDefaultMessage() == null
+                            ? "Invalid value"
+                            : fieldError.getDefaultMessage()
+            );
+        }
+
+        ApiError error = ApiError.from(HttpStatus.BAD_REQUEST, "Validation failed", requestPath(request));
+        error.setFieldErrors(fieldErrors);
+        return new ResponseEntity<>(error, headers, HttpStatus.BAD_REQUEST);
+    }
 
     @ExceptionHandler(WorkspaceContextRequiredException.class)
-    public ResponseEntity<Map<String, Object>> handleWorkspaceContextRequired(
-            WorkspaceContextRequiredException ex) {
-
-        Map<String, Object> errorResponse = Map.of(
-                "timestamp", LocalDateTime.now(),
-                "status", HttpStatus.FORBIDDEN.value(),
-                "error", "Forbidden",
-                "message", ex.getMessage()
-        );
-
-        return new ResponseEntity<>(
-                errorResponse,
-                HttpStatus.FORBIDDEN
-        );
+    public ResponseEntity<ApiError> handleWorkspaceContextRequired(
+            WorkspaceContextRequiredException exception,
+            HttpServletRequest request) {
+        return response(HttpStatus.FORBIDDEN, exception.getMessage(), request);
     }
 
     @ExceptionHandler(TicketNotFoundException.class)
-    public ResponseEntity<Map<String, Object>> handleTicketNotFound(
-            TicketNotFoundException ex) {
-
-        Map<String, Object> errorResponse = Map.of(
-                "timestamp", LocalDateTime.now(),
-                "status", HttpStatus.NOT_FOUND.value(),
-                "error", "Not Found",
-                "message", ex.getMessage()
-        );
-
-        return new ResponseEntity<>(
-                errorResponse,
-                HttpStatus.NOT_FOUND
-        );
+    public ResponseEntity<ApiError> handleTicketNotFound(
+            TicketNotFoundException exception,
+            HttpServletRequest request) {
+        return response(HttpStatus.NOT_FOUND, exception.getMessage(), request);
     }
 
     @ExceptionHandler(InvalidAssigneeException.class)
-    public ResponseEntity<Map<String, Object>> handleInvalidAssignee(
-            InvalidAssigneeException ex) {
-
-        Map<String, Object> errorResponse = Map.of(
-                "timestamp", LocalDateTime.now(),
-                "status", HttpStatus.BAD_REQUEST.value(),
-                "error", "Bad Request",
-                "message", "The assignee is not a member of this workspace"
+    public ResponseEntity<ApiError> handleInvalidAssignee(
+            InvalidAssigneeException exception,
+            HttpServletRequest request) {
+        return response(
+                HttpStatus.BAD_REQUEST,
+                "The assignee is not a member of this workspace",
+                request
         );
-
-        return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
     }
 
     @ExceptionHandler(MembershipCheckUnavailableException.class)
-    public ResponseEntity<Map<String, Object>> handleMembershipCheckUnavailable(
-            MembershipCheckUnavailableException ex) {
-
-        Map<String, Object> errorResponse = Map.of(
-                "timestamp", LocalDateTime.now(),
-                "status", HttpStatus.SERVICE_UNAVAILABLE.value(),
-                "error", "Service Unavailable",
-                "message", "Unable to verify the assignee right now. Please try again later."
+    public ResponseEntity<ApiError> handleMembershipCheckUnavailable(
+            MembershipCheckUnavailableException exception,
+            HttpServletRequest request) {
+        Throwable cause = exception.getCause();
+        logger.warn(
+                "Membership check unavailable; cause type: {}, message: {}",
+                cause == null ? "none" : cause.getClass().getName(),
+                cause == null ? "none" : cause.getMessage()
         );
-
-        return new ResponseEntity<>(errorResponse, HttpStatus.SERVICE_UNAVAILABLE);
+        return response(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Unable to verify the assignee right now. Please try again later.",
+                request
+        );
     }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, Object>> handleValidationErrors(
-            MethodArgumentNotValidException ex) {
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiError> handleUnexpectedException(
+            Exception exception,
+            HttpServletRequest request) {
+        logger.error("Unexpected exception while handling request", exception);
+        return response(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred", request);
+    }
 
-        Map<String, String> fieldErrors = ex.getBindingResult()
-                .getFieldErrors()
-                .stream()
-                .collect(Collectors.toMap(
-                        error -> error.getField(),
-                        error -> error.getDefaultMessage(),
-                        (existing, replacement) -> existing,
-                        LinkedHashMap::new
-                ));
+    private ResponseEntity<ApiError> response(
+            HttpStatus status,
+            String message,
+            HttpServletRequest request) {
+        return ResponseEntity.status(status)
+                .body(ApiError.from(status, message, request.getRequestURI()));
+    }
 
-        Map<String, Object> errorResponse = Map.of(
-                "timestamp", LocalDateTime.now(),
-                "status", HttpStatus.BAD_REQUEST.value(),
-                "error", "Validation Failed",
-                "messages", fieldErrors
-        );
+    private String requestPath(WebRequest request) {
+        return ((ServletWebRequest) request).getRequest().getRequestURI();
+    }
 
-        return new ResponseEntity<>(
-                errorResponse,
-                HttpStatus.BAD_REQUEST
-        );
+    private String standardExceptionMessage(Exception exception) {
+        if (exception instanceof HttpMessageNotReadableException) {
+            return "Malformed or unreadable request body";
+        }
+        if (exception instanceof MethodArgumentTypeMismatchException mismatch) {
+            return "Invalid value for parameter '" + mismatch.getName() + "'";
+        }
+        if (exception instanceof MissingServletRequestParameterException missingParameter) {
+            return "Missing required parameter '" + missingParameter.getParameterName() + "'";
+        }
+        if (exception instanceof HttpRequestMethodNotSupportedException) {
+            return "HTTP method is not supported";
+        }
+        if (exception instanceof HttpMediaTypeNotSupportedException) {
+            return "Unsupported media type";
+        }
+        if (exception instanceof NoResourceFoundException || exception instanceof NoHandlerFoundException) {
+            return "Resource not found";
+        }
+        return "Invalid request";
     }
 }

@@ -63,11 +63,17 @@ public class JwtService {
     // Verify the signature and expiration, then return the claims.
     public Claims extractClaims(String token) {
 
-        return Jwts.parser()
+        Claims claims = Jwts.parser()
                 .verifyWith(signingKey)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+
+        if (claims.getExpiration() == null) {
+            throw new JwtException("JWT expiration is required");
+        }
+
+        return claims;
     }
 
     // Check whether a token is valid.

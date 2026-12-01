@@ -28,6 +28,10 @@ public class JwtTokenParser {
                     .parseSignedClaims(token)
                     .getPayload();
 
+            if (claims.getExpiration() == null) {
+                return Optional.empty();
+            }
+
             UUID userId = parseUuid(claims.getSubject());
             UUID workspaceId = claims.get("workspaceId") == null
                     ? null

@@ -72,6 +72,17 @@ class JwtTokenParserTest {
     }
 
     @Test
+    void tokenWithoutExpiration_isRejected() {
+        String token = Jwts.builder()
+                .subject(userId.toString())
+                .claim("email", "test@example.com")
+                .signWith(signingKey)
+                .compact();
+
+        assertThat(parser.parse(token)).isEmpty();
+    }
+
+    @Test
     void tokenSignedWithDifferentKey_isRejected() {
         SecretKey otherKey = Keys.hmacShaKeyFor(Decoders.BASE64.decode(OTHER_SECRET));
         String token = buildToken(otherKey).compact();

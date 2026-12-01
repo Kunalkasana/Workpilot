@@ -3,6 +3,9 @@ package com.workpilot.authservice.service;
 import com.workpilot.authservice.entity.User;
 import com.workpilot.authservice.entity.WorkspaceRole;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -79,5 +82,15 @@ class JwtServiceTest {
         String expiredToken = shortLivedService.generateToken(user);
 
         assertThat(jwtService.isTokenValid(expiredToken)).isFalse();
+    }
+
+    @Test
+    void tokenWithoutExpiration_isRejected() {
+        String token = Jwts.builder()
+                .subject(userId.toString())
+                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(SECRET)))
+                .compact();
+
+        assertThat(jwtService.isTokenValid(token)).isFalse();
     }
 }
