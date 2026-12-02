@@ -12,10 +12,12 @@ public interface ConversationService {
             UUID workspaceId,
             UUID ticketId,
             CreateMessageRequest request,
-            UUID senderId
+            UUID senderId,
+            UUID creatorRestriction
     );
 
-    List<MessageResponse> getMessages(UUID workspaceId, UUID ticketId);
+    List<MessageResponse> getMessages(
+            UUID workspaceId, UUID ticketId, UUID creatorRestriction);
 
     void deleteConversationByTicketId(UUID ticketId);
 }

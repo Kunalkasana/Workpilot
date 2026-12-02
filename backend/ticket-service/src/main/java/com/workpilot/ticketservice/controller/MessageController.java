@@ -40,7 +40,8 @@ public class MessageController {
                         workspaceId,
                         ticketId,
                         request,
-                        user.userId()
+                        user.userId(),
+                        user.creatorRestriction()
                 );
 
         return new ResponseEntity<>(response, HttpStatus.CREATED);
@@ -52,6 +53,7 @@ public class MessageController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         UUID workspaceId = user.requireWorkspaceId();
 
-        return ResponseEntity.ok(conversationService.getMessages(workspaceId, ticketId));
+        return ResponseEntity.ok(conversationService.getMessages(
+                workspaceId, ticketId, user.creatorRestriction()));
     }
 }

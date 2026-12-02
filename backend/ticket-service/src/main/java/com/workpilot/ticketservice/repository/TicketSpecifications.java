@@ -31,4 +31,9 @@ public final class TicketSpecifications {
         return (root, query, criteriaBuilder) ->
                 criteriaBuilder.equal(root.get("assignedTo"), userId);
     }
+
+    public static Specification<Ticket> createdBy(UUID userId) {
+        return (root, query, criteriaBuilder) ->
+                criteriaBuilder.equal(root.get("createdBy"), userId);
+    }
 }

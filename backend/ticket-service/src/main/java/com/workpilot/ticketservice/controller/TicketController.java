@@ -43,7 +43,8 @@ public class TicketController {
         UUID workspaceId = user.requireWorkspaceId();
 
         TicketResponse response =
-                ticketService.createTicket(workspaceId, request, user.userId());
+                ticketService.createTicket(
+                        workspaceId, request, user.userId(), user.creatorRestriction());
 
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
@@ -61,6 +62,7 @@ public class TicketController {
 
         PageResponse<TicketResponse> tickets = ticketService.listTickets(
                 workspaceId,
+                user.creatorRestriction(),
                 user.userId(),
                 status,
                 priority,
@@ -78,7 +80,8 @@ public class TicketController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         UUID workspaceId = user.requireWorkspaceId();
 
-        TicketResponse response = ticketService.getTicketById(workspaceId, id);
+        TicketResponse response =
+                ticketService.getTicketById(workspaceId, id, user.creatorRestriction());
 
         return ResponseEntity.ok(response);
     }

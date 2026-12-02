@@ -13,6 +13,7 @@ import com.workpilot.ticketservice.entity.TicketStatus;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
 import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
 import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
+import com.workpilot.ticketservice.exception.InsufficientRoleException;
 import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
 import com.workpilot.ticketservice.exception.StaleTicketVersionException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
@@ -99,7 +100,7 @@ class TicketServiceImplTest {
         when(ticketRepository.save(any(Ticket.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        ticketService.createTicket(workspaceId, request, createdBy);
+        ticketService.createTicket(workspaceId, request, createdBy, null);
 
         ArgumentCaptor<Ticket> ticketCaptor = ArgumentCaptor.forClass(Ticket.class);
         verify(ticketRepository).save(ticketCaptor.capture());
@@ -114,7 +115,7 @@ class TicketServiceImplTest {
         CreateTicketRequest request = createRequest(assigneeId);
         when(authServiceClient.isWorkspaceMember(workspaceId, assigneeId)).thenReturn(false);
 
-        assertThatThrownBy(() -> ticketService.createTicket(workspaceId, request, createdBy))
+        assertThatThrownBy(() -> ticketService.createTicket(workspaceId, request, createdBy, null))
                 .isInstanceOf(InvalidAssigneeException.class)
                 .hasMessage("The assignee is not a member of this workspace");
 
@@ -129,11 +130,39 @@ class TicketServiceImplTest {
         when(ticketRepository.save(any(Ticket.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        ticketService.createTicket(workspaceId, request, createdBy);
+        ticketService.createTicket(workspaceId, request, createdBy, null);
 
         ArgumentCaptor<Ticket> ticketCaptor = ArgumentCaptor.forClass(Ticket.class);
         verify(ticketRepository).save(ticketCaptor.capture());
         assertThat(ticketCaptor.getValue().getAssignedTo()).isEqualTo(assigneeId);
+    }
+
+    @Test
+    void createTicket_restrictedCallerWithAssignee_throwsBeforeAuthServiceOrDatabase() {
+        UUID assigneeId = UUID.randomUUID();
+        CreateTicketRequest request = createRequest(assigneeId);
+
+        assertThatThrownBy(() ->
+                ticketService.createTicket(workspaceId, request, createdBy, createdBy))
+                .isInstanceOf(InsufficientRoleException.class)
+                .hasMessage("Your role is not allowed to perform this action");
+
+        verifyNoInteractions(authServiceClient);
+        verify(ticketRepository, never()).save(any(Ticket.class));
+    }
+
+    @Test
+    void createTicket_restrictedCallerWithoutAssignee_succeeds() {
+        CreateTicketRequest request = createRequest(null);
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        ticketService.createTicket(workspaceId, request, createdBy, createdBy);
+
+        ArgumentCaptor<Ticket> ticketCaptor = ArgumentCaptor.forClass(Ticket.class);
+        verify(ticketRepository).save(ticketCaptor.capture());
+        assertThat(ticketCaptor.getValue().getCreatedBy()).isEqualTo(createdBy);
+        verifyNoInteractions(authServiceClient);
     }
 
     @Test
@@ -145,7 +174,7 @@ class TicketServiceImplTest {
                 .thenReturn(new PageImpl<>(List.of(ticket), pageable, 41));
 
         PageResponse<TicketResponse> response = ticketService.listTickets(
-                workspaceId, createdBy, null, null, null, false, 0, 20, null);
+                workspaceId, null, createdBy, null, null, null, false, 0, 20, null);
 
         assertThat(response.getContent()).hasSize(1);
         assertThat(response.getContent().get(0).getId()).isEqualTo(ticketId);
@@ -174,7 +203,7 @@ class TicketServiceImplTest {
                 .thenReturn(new PageImpl<>(List.of()));
         UUID callerId = UUID.randomUUID();
 
-        ticketService.listTickets(workspaceId, callerId, null, null, null, true, 0, 20,
+        ticketService.listTickets(workspaceId, null, callerId, null, null, null, true, 0, 20,
                 "createdAt,desc");
 
         ArgumentCaptor<Specification<Ticket>> specificationCaptor =
@@ -195,13 +224,39 @@ class TicketServiceImplTest {
     }
 
     @Test
+    void listTickets_withCreatorRestrictionAddsCreatedBySpecification() {
+        when(ticketRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        ticketService.listTickets(
+                workspaceId, createdBy, createdBy, null, null, null, false, 0, 20,
+                "createdAt,desc");
+
+        ArgumentCaptor<Specification<Ticket>> specificationCaptor =
+                ArgumentCaptor.forClass(Specification.class);
+        verify(ticketRepository).findAll(specificationCaptor.capture(), any(Pageable.class));
+        Root<Ticket> root = org.mockito.Mockito.mock(Root.class);
+        CriteriaQuery<?> query = org.mockito.Mockito.mock(CriteriaQuery.class);
+        CriteriaBuilder criteriaBuilder = org.mockito.Mockito.mock(CriteriaBuilder.class);
+        Path<Object> createdByPath = org.mockito.Mockito.mock(Path.class);
+        Path<Object> workspacePath = org.mockito.Mockito.mock(Path.class);
+        when(root.<Object>get("createdBy")).thenReturn(createdByPath);
+        when(root.<Object>get("workspaceId")).thenReturn(workspacePath);
+
+        specificationCaptor.getValue().toPredicate(root, query, criteriaBuilder);
+
+        verify(criteriaBuilder).equal(workspacePath, workspaceId);
+        verify(criteriaBuilder).equal(createdByPath, createdBy);
+    }
+
+    @Test
     void listTickets_combinesOptionalFiltersWithWorkspaceScope() {
         when(ticketRepository.findAll(any(Specification.class), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of()));
         UUID assigneeId = UUID.randomUUID();
 
-        ticketService.listTickets(workspaceId, createdBy, TicketStatus.OPEN, TicketPriority.HIGH,
-                assigneeId, false, 0, 20, "createdAt,desc");
+        ticketService.listTickets(workspaceId, null, createdBy, TicketStatus.OPEN,
+                TicketPriority.HIGH, assigneeId, false, 0, 20, "createdAt,desc");
 
         ArgumentCaptor<Specification<Ticket>> specificationCaptor =
                 ArgumentCaptor.forClass(Specification.class);
@@ -231,7 +286,7 @@ class TicketServiceImplTest {
         UUID assigneeId = UUID.randomUUID();
 
         assertThatThrownBy(() -> ticketService.listTickets(
-                workspaceId, createdBy, null, null, assigneeId, true, 0, 20,
+                workspaceId, null, createdBy, null, null, assigneeId, true, 0, 20,
                 "createdAt,desc"))
                 .isInstanceOf(InvalidQueryParameterException.class)
                 .hasMessage("Use either 'mine' or 'assignedTo', not both");
@@ -240,17 +295,17 @@ class TicketServiceImplTest {
     @Test
     void listTickets_rejectsInvalidPageAndSize() {
         assertThatThrownBy(() -> ticketService.listTickets(
-                workspaceId, createdBy, null, null, null, false, -1, 20,
+                workspaceId, null, createdBy, null, null, null, false, -1, 20,
                 "createdAt,desc"))
                 .isInstanceOf(InvalidQueryParameterException.class)
                 .hasMessage("Page must be greater than or equal to 0");
         assertThatThrownBy(() -> ticketService.listTickets(
-                workspaceId, createdBy, null, null, null, false, 0, 0,
+                workspaceId, null, createdBy, null, null, null, false, 0, 0,
                 "createdAt,desc"))
                 .isInstanceOf(InvalidQueryParameterException.class)
                 .hasMessage("Size must be between 1 and 100");
         assertThatThrownBy(() -> ticketService.listTickets(
-                workspaceId, createdBy, null, null, null, false, 0, 101,
+                workspaceId, null, createdBy, null, null, null, false, 0, 101,
                 "createdAt,desc"))
                 .isInstanceOf(InvalidQueryParameterException.class)
                 .hasMessage("Size must be between 1 and 100");
@@ -259,7 +314,7 @@ class TicketServiceImplTest {
     @Test
     void listTickets_rejectsUnsupportedSortField() {
         assertThatThrownBy(() -> ticketService.listTickets(
-                workspaceId, createdBy, null, null, null, false, 0, 20,
+                workspaceId, null, createdBy, null, null, null, false, 0, 20,
                 "priority,asc"))
                 .isInstanceOf(InvalidQueryParameterException.class)
                 .hasMessage("Unsupported sort field 'priority'. Allowed: createdAt, updatedAt, title");
@@ -270,9 +325,9 @@ class TicketServiceImplTest {
         when(ticketRepository.findAll(any(Specification.class), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of()));
 
-        ticketService.listTickets(workspaceId, createdBy, null, null, null, false, 0, 20,
+        ticketService.listTickets(workspaceId, null, createdBy, null, null, null, false, 0, 20,
                 "title,asc");
-        ticketService.listTickets(workspaceId, createdBy, null, null, null, false, 0, 20,
+        ticketService.listTickets(workspaceId, null, createdBy, null, null, null, false, 0, 20,
                 "createdAt,DESC");
 
         ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
@@ -291,11 +346,42 @@ class TicketServiceImplTest {
     void getTicketById_missingInWorkspace_throwsAndDoesNotMutate() {
         stubTicketMissingInWorkspace();
 
-        assertThatThrownBy(() -> ticketService.getTicketById(workspaceId, ticketId))
+        assertThatThrownBy(() -> ticketService.getTicketById(workspaceId, ticketId, null))
                 .isInstanceOf(TicketNotFoundException.class)
                 .hasMessage("Ticket not found with ID: " + ticketId);
 
         verifyNoTicketMutation();
+    }
+
+    @Test
+    void getTicketById_restrictedCallerCannotReadAnotherCreatorsTicket() {
+        ticket.setCreatedBy(UUID.randomUUID());
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+
+        assertThatThrownBy(() -> ticketService.getTicketById(workspaceId, ticketId, createdBy))
+                .isInstanceOf(TicketNotFoundException.class)
+                .hasMessage("Ticket not found with ID: " + ticketId);
+    }
+
+    @Test
+    void getTicketById_restrictedCallerCanReadOwnTicket() {
+        ticket.setCreatedBy(createdBy);
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+
+        assertThat(ticketService.getTicketById(workspaceId, ticketId, createdBy).getId())
+                .isEqualTo(ticketId);
+    }
+
+    @Test
+    void getTicketById_staffCanReadAnyTicket() {
+        ticket.setCreatedBy(UUID.randomUUID());
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+
+        assertThat(ticketService.getTicketById(workspaceId, ticketId, null).getId())
+                .isEqualTo(ticketId);
     }
 
     @Test

@@ -11,12 +11,17 @@ import java.util.UUID;
 
 public interface TicketService {
 
-    TicketResponse createTicket(UUID workspaceId, CreateTicketRequest request, UUID createdBy);
+    TicketResponse createTicket(
+            UUID workspaceId,
+            CreateTicketRequest request,
+            UUID createdBy,
+            UUID creatorRestriction);
 
-    TicketResponse getTicketById(UUID workspaceId, UUID ticketId);
+    TicketResponse getTicketById(UUID workspaceId, UUID ticketId, UUID creatorRestriction);
 
     PageResponse<TicketResponse> listTickets(
             UUID workspaceId,
+            UUID creatorRestriction,
             UUID callerId,
             TicketStatus status,
             TicketPriority priority,

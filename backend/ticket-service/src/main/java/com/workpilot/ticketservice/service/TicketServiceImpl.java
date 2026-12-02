@@ -19,6 +19,7 @@ import com.workpilot.ticketservice.entity.TicketStatus;
 import com.workpilot.ticketservice.entity.TicketPriority;
 import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
 import com.workpilot.ticketservice.exception.StaleTicketVersionException;
+import com.workpilot.ticketservice.exception.InsufficientRoleException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -53,9 +54,13 @@ public class TicketServiceImpl implements TicketService {
     public TicketResponse createTicket(
             UUID workspaceId,
             CreateTicketRequest request,
-            UUID createdBy) {
+            UUID createdBy,
+            UUID creatorRestriction) {
 
         if (request.getAssignedTo() != null) {
+            if (creatorRestriction != null) {
+                throw new InsufficientRoleException();
+            }
             verifyAssignee(workspaceId, request.getAssignedTo());
         }
 
@@ -70,14 +75,19 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
-    public TicketResponse getTicketById(UUID workspaceId, UUID ticketId) {
+    public TicketResponse getTicketById(
+            UUID workspaceId, UUID ticketId, UUID creatorRestriction) {
         Ticket ticket = findTicket(workspaceId, ticketId);
+        if (creatorRestriction != null && !creatorRestriction.equals(ticket.getCreatedBy())) {
+            throw ticketNotFound(ticketId);
+        }
         return modelMapper.map(ticket, TicketResponse.class);
     }
 
     @Override
     public PageResponse<TicketResponse> listTickets(
             UUID workspaceId,
+            UUID creatorRestriction,
             UUID callerId,
             TicketStatus status,
             TicketPriority priority,
@@ -101,6 +111,9 @@ public class TicketServiceImpl implements TicketService {
         Sort requestedSort = parseSort(sort);
         List<Specification<Ticket>> specifications = new ArrayList<>();
         specifications.add(TicketSpecifications.belongsToWorkspace(workspaceId));
+        if (creatorRestriction != null) {
+            specifications.add(TicketSpecifications.createdBy(creatorRestriction));
+        }
         if (status != null) {
             specifications.add(TicketSpecifications.hasStatus(status));
         }
@@ -221,8 +234,11 @@ public class TicketServiceImpl implements TicketService {
 
     private Ticket findTicket(UUID workspaceId, UUID ticketId) {
         return ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId)
-                .orElseThrow(() ->
-                        new TicketNotFoundException("Ticket not found with ID: " + ticketId));
+                .orElseThrow(() -> ticketNotFound(ticketId));
+    }
+
+    private TicketNotFoundException ticketNotFound(UUID ticketId) {
+        return new TicketNotFoundException("Ticket not found with ID: " + ticketId);
     }
 
     private void verifyAssignee(UUID workspaceId, UUID assigneeId) {

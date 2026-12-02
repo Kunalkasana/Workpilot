@@ -72,7 +72,8 @@ class ConversationServiceImplTest {
         stubTicketMissingInWorkspace();
 
         assertThatThrownBy(() ->
-                conversationService.addMessage(workspaceId, ticketId, messageRequest(), senderId))
+                conversationService.addMessage(
+                        workspaceId, ticketId, messageRequest(), senderId, null))
                 .isInstanceOf(TicketNotFoundException.class)
                 .hasMessage("Ticket not found with ID: " + ticketId);
 
@@ -84,7 +85,7 @@ class ConversationServiceImplTest {
     void getMessages_ticketMissingInWorkspace_throwsWithoutSaving() {
         stubTicketMissingInWorkspace();
 
-        assertThatThrownBy(() -> conversationService.getMessages(workspaceId, ticketId))
+        assertThatThrownBy(() -> conversationService.getMessages(workspaceId, ticketId, null))
                 .isInstanceOf(TicketNotFoundException.class)
                 .hasMessage("Ticket not found with ID: " + ticketId);
 
@@ -93,7 +94,8 @@ class ConversationServiceImplTest {
     }
 
     @Test
-    void addMessage_createsConversationForFirstMessage() {
+    void staffCanAddMessageToAnotherCreatorsTicket() {
+        ticket.setCreatedBy(UUID.randomUUID());
         when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
                 .thenReturn(Optional.of(ticket));
         when(conversationRepository.findByTicketId(ticketId)).thenReturn(Optional.empty());
@@ -108,7 +110,8 @@ class ConversationServiceImplTest {
                 workspaceId,
                 ticketId,
                 messageRequest(),
-                senderId
+                senderId,
+                null
         );
 
         assertThat(result).isSameAs(response);
@@ -126,6 +129,26 @@ class ConversationServiceImplTest {
     }
 
     @Test
+    void restrictedCallerCanAddMessageToOwnTicket() {
+        ticket.setCreatedBy(senderId);
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(conversationRepository.findByTicketId(ticketId)).thenReturn(Optional.empty());
+        when(conversationRepository.save(any(Conversation.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(messageRepository.save(any(Message.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(modelMapper.map(any(Message.class), eq(MessageResponse.class)))
+                .thenReturn(new MessageResponse());
+
+        assertThat(conversationService.addMessage(
+                workspaceId, ticketId, messageRequest(), senderId, senderId))
+                .isNotNull();
+
+        verify(messageRepository).save(any(Message.class));
+    }
+
+    @Test
     void addMessage_reusesExistingConversation() {
         when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
                 .thenReturn(Optional.of(ticket));
@@ -138,7 +161,8 @@ class ConversationServiceImplTest {
         when(modelMapper.map(any(Message.class), eq(MessageResponse.class)))
                 .thenReturn(new MessageResponse());
 
-        conversationService.addMessage(workspaceId, ticketId, messageRequest(), senderId);
+        conversationService.addMessage(
+                workspaceId, ticketId, messageRequest(), senderId, null);
 
         verify(conversationRepository, never()).save(any(Conversation.class));
         ArgumentCaptor<Message> messageCaptor = ArgumentCaptor.forClass(Message.class);
@@ -147,12 +171,54 @@ class ConversationServiceImplTest {
     }
 
     @Test
-    void getMessages_ticketWithoutConversation_returnsEmptyList() {
+    void staffCanReadAnotherCreatorsTicketWithoutConversation() {
+        ticket.setCreatedBy(UUID.randomUUID());
         when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
                 .thenReturn(Optional.of(ticket));
         when(conversationRepository.findByTicketId(ticketId)).thenReturn(Optional.empty());
 
-        assertThat(conversationService.getMessages(workspaceId, ticketId)).isEmpty();
+        assertThat(conversationService.getMessages(workspaceId, ticketId, null)).isEmpty();
+    }
+
+    @Test
+    void addMessage_restrictedCallerCannotMessageAnotherCreatorsTicket() {
+        ticket.setCreatedBy(UUID.randomUUID());
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+
+        assertThatThrownBy(() ->
+                conversationService.addMessage(
+                        workspaceId, ticketId, messageRequest(), senderId, senderId))
+                .isInstanceOf(TicketNotFoundException.class)
+                .hasMessage("Ticket not found with ID: " + ticketId);
+
+        verify(conversationRepository, never()).save(any(Conversation.class));
+        verify(messageRepository, never()).save(any(Message.class));
+    }
+
+    @Test
+    void getMessages_restrictedCallerCannotReadAnotherCreatorsTicket() {
+        ticket.setCreatedBy(UUID.randomUUID());
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+
+        assertThatThrownBy(() ->
+                conversationService.getMessages(workspaceId, ticketId, senderId))
+                .isInstanceOf(TicketNotFoundException.class)
+                .hasMessage("Ticket not found with ID: " + ticketId);
+
+        verify(conversationRepository, never()).save(any(Conversation.class));
+        verify(messageRepository, never()).save(any(Message.class));
+    }
+
+    @Test
+    void restrictedCallerCanReadOwnTicketMessages() {
+        ticket.setCreatedBy(senderId);
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(conversationRepository.findByTicketId(ticketId)).thenReturn(Optional.empty());
+
+        assertThat(conversationService.getMessages(workspaceId, ticketId, senderId)).isEmpty();
     }
 
     private void stubTicketMissingInWorkspace() {

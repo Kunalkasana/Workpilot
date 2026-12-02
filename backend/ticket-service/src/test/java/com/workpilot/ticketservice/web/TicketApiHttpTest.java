@@ -7,6 +7,7 @@ import com.workpilot.ticketservice.dto.PageResponse;
 import com.workpilot.ticketservice.dto.TicketResponse;
 import com.workpilot.ticketservice.dto.MessageResponse;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
+import com.workpilot.ticketservice.exception.InsufficientRoleException;
 import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
 import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
@@ -207,13 +208,18 @@ class TicketApiHttpTest {
 
     @Test
     void missingTicketReturnsJsonNotFound() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
         UUID ticketId = UUID.randomUUID();
         String path = "/api/tickets/" + ticketId;
-        when(ticketService.getTicketById(any(UUID.class), eq(ticketId)))
+        when(ticketService.getTicketById(workspaceId, ticketId, userId))
                 .thenThrow(new TicketNotFoundException("Ticket not found"));
 
-        assertError(mockMvc.perform(get(path).header("Authorization", validAuthorization())),
+        assertError(mockMvc.perform(get(path)
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                Roles.CUSTOMER, System.currentTimeMillis() + 60_000L, true)))),
                 404, "Not Found", "Ticket not found", path);
+        verify(ticketService).getTicketById(workspaceId, ticketId, userId);
     }
 
     @Test
@@ -341,9 +347,9 @@ class TicketApiHttpTest {
         ticket.setId(ticketId);
         ticket.setVersion(7L);
         when(ticketService.listTickets(
-                workspaceId, userId, null, null, null, false, 0, 20, "createdAt,desc"))
+                workspaceId, userId, userId, null, null, null, false, 0, 20, "createdAt,desc"))
                 .thenReturn(new PageResponse<>(List.of(ticket), 0, 20, 1, 1));
-        when(ticketService.getTicketById(workspaceId, ticketId)).thenReturn(ticket);
+        when(ticketService.getTicketById(workspaceId, ticketId, userId)).thenReturn(ticket);
         String authorization = bearer(token(SECRET, userId, workspaceId, Roles.CUSTOMER,
                 System.currentTimeMillis() + 60_000L, true));
 
@@ -353,13 +359,33 @@ class TicketApiHttpTest {
         mockMvc.perform(get("/api/tickets/" + ticketId).header("Authorization", authorization))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(7));
+
+        verify(ticketService).listTickets(
+                workspaceId, userId, userId, null, null, null, false, 0, 20, "createdAt,desc");
+        verify(ticketService).getTicketById(workspaceId, ticketId, userId);
+    }
+
+    @Test
+    void getTicketByIdAsAgentPassesNoCreatorRestriction() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID ticketId = UUID.randomUUID();
+        when(ticketService.getTicketById(workspaceId, ticketId, null))
+                .thenReturn(new TicketResponse());
+
+        mockMvc.perform(get("/api/tickets/" + ticketId)
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                Roles.AGENT, System.currentTimeMillis() + 60_000L, true))))
+                .andExpect(status().isOk());
+
+        verify(ticketService).getTicketById(workspaceId, ticketId, null);
     }
 
     @Test
     void customerCanCreateTicket() throws Exception {
         UUID workspaceId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        when(ticketService.createTicket(eq(workspaceId), any(), eq(userId)))
+        when(ticketService.createTicket(eq(workspaceId), any(), eq(userId), eq(userId)))
                 .thenReturn(new TicketResponse());
 
         mockMvc.perform(post("/api/tickets")
@@ -369,20 +395,57 @@ class TicketApiHttpTest {
                         .content("{\"title\":\"Customer ticket\",\"priority\":\"MEDIUM\"}"))
                 .andExpect(status().isCreated());
 
-        verify(ticketService).createTicket(eq(workspaceId), any(), eq(userId));
+        verify(ticketService).createTicket(eq(workspaceId), any(), eq(userId), eq(userId));
+    }
+
+    @Test
+    void customerCannotCreateTicketWithAssignee() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        String path = "/api/tickets";
+        when(ticketService.createTicket(eq(workspaceId), any(), eq(userId), eq(userId)))
+                .thenThrow(new InsufficientRoleException());
+
+        assertError(mockMvc.perform(post(path)
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                Roles.CUSTOMER, System.currentTimeMillis() + 60_000L, true)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Customer ticket\",\"priority\":\"MEDIUM\","
+                                + "\"assignedTo\":\"" + UUID.randomUUID() + "\"}")),
+                403, "Forbidden", "Your role is not allowed to perform this action", path);
+    }
+
+    @Test
+    void tokenWithoutRoleClaimPassesCreatorRestriction() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        when(ticketService.getTicketById(eq(workspaceId), any(UUID.class), eq(userId)))
+                .thenReturn(new TicketResponse());
+        String authorization = bearer(token(
+                SECRET, userId, workspaceId, null, System.currentTimeMillis() + 60_000L, true));
+
+        mockMvc.perform(get("/api/tickets/" + UUID.randomUUID())
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk());
+
+        verify(ticketService).getTicketById(eq(workspaceId), any(UUID.class), eq(userId));
     }
 
     @Test
     void customerCanReadMessages() throws Exception {
         UUID workspaceId = UUID.randomUUID();
         UUID ticketId = UUID.randomUUID();
-        when(conversationService.getMessages(workspaceId, ticketId)).thenReturn(List.of());
+        UUID userId = UUID.randomUUID();
+        when(conversationService.getMessages(eq(workspaceId), eq(ticketId), eq(userId)))
+                .thenReturn(List.of());
 
         mockMvc.perform(get("/api/tickets/" + ticketId + "/messages")
-                        .header("Authorization", bearer(token(SECRET, UUID.randomUUID(), workspaceId,
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
                                 Roles.CUSTOMER, System.currentTimeMillis() + 60_000L, true))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray());
+
+        verify(conversationService).getMessages(workspaceId, ticketId, userId);
     }
 
     @Test
@@ -390,7 +453,8 @@ class TicketApiHttpTest {
         UUID workspaceId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         UUID ticketId = UUID.randomUUID();
-        when(conversationService.addMessage(eq(workspaceId), eq(ticketId), any(), eq(userId)))
+        when(conversationService.addMessage(
+                eq(workspaceId), eq(ticketId), any(), eq(userId), eq(userId)))
                 .thenReturn(new MessageResponse());
 
         mockMvc.perform(post("/api/tickets/" + ticketId + "/messages")
@@ -399,6 +463,9 @@ class TicketApiHttpTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"A customer message\"}"))
                 .andExpect(status().isCreated());
+
+        verify(conversationService).addMessage(
+                eq(workspaceId), eq(ticketId), any(), eq(userId), eq(userId));
     }
 
     @Test
@@ -476,6 +543,7 @@ class TicketApiHttpTest {
     void unexpectedServiceFailureReturnsGenericJsonWithoutLeakingDetails() throws Exception {
         when(ticketService.listTickets(
                 any(UUID.class),
+                nullable(UUID.class),
                 any(UUID.class),
                 nullable(TicketStatus.class),
                 nullable(TicketPriority.class),
@@ -532,7 +600,7 @@ class TicketApiHttpTest {
         UUID workspaceId = UUID.randomUUID();
         PageResponse<TicketResponse> response = new PageResponse<>(List.of(), 0, 20, 0, 0);
         when(ticketService.listTickets(
-                workspaceId, userId, null, null, null, false, 0, 20, "createdAt,desc"))
+                workspaceId, null, userId, null, null, null, false, 0, 20, "createdAt,desc"))
                 .thenReturn(response);
 
         mockMvc.perform(get("/api/tickets")
@@ -546,7 +614,7 @@ class TicketApiHttpTest {
                 .andExpect(jsonPath("$.totalPages").value(0));
 
         verify(ticketService).listTickets(
-                workspaceId, userId, null, null, null, false, 0, 20, "createdAt,desc");
+                workspaceId, null, userId, null, null, null, false, 0, 20, "createdAt,desc");
     }
 
     @Test
@@ -554,7 +622,7 @@ class TicketApiHttpTest {
         UUID workspaceId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         when(ticketService.listTickets(
-                workspaceId, userId, TicketStatus.OPEN, TicketPriority.HIGH,
+                workspaceId, null, userId, TicketStatus.OPEN, TicketPriority.HIGH,
                 null, false, 0, 20, "createdAt,desc"))
                 .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
 
@@ -566,7 +634,7 @@ class TicketApiHttpTest {
                 .andExpect(status().isOk());
 
         verify(ticketService).listTickets(
-                workspaceId, userId, TicketStatus.OPEN, TicketPriority.HIGH,
+                workspaceId, null, userId, TicketStatus.OPEN, TicketPriority.HIGH,
                 null, false, 0, 20, "createdAt,desc");
     }
 
@@ -575,7 +643,7 @@ class TicketApiHttpTest {
         UUID workspaceId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         when(ticketService.listTickets(
-                workspaceId, userId, null, null, null, true, 0, 20, "createdAt,desc"))
+                workspaceId, null, userId, null, null, null, true, 0, 20, "createdAt,desc"))
                 .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
 
         mockMvc.perform(get("/api/tickets")
@@ -585,7 +653,7 @@ class TicketApiHttpTest {
                 .andExpect(status().isOk());
 
         verify(ticketService).listTickets(
-                workspaceId, userId, null, null, null, true, 0, 20, "createdAt,desc");
+                workspaceId, null, userId, null, null, null, true, 0, 20, "createdAt,desc");
     }
 
     @Test
@@ -594,7 +662,7 @@ class TicketApiHttpTest {
         UUID userId = UUID.randomUUID();
         UUID assigneeId = UUID.randomUUID();
         when(ticketService.listTickets(
-                workspaceId, userId, null, null, assigneeId, false, 0, 20, "createdAt,desc"))
+                workspaceId, null, userId, null, null, assigneeId, false, 0, 20, "createdAt,desc"))
                 .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
 
         mockMvc.perform(get("/api/tickets")
@@ -604,7 +672,7 @@ class TicketApiHttpTest {
                 .andExpect(status().isOk());
 
         verify(ticketService).listTickets(
-                workspaceId, userId, null, null, assigneeId, false, 0, 20, "createdAt,desc");
+                workspaceId, null, userId, null, null, assigneeId, false, 0, 20, "createdAt,desc");
     }
 
     @Test
@@ -612,7 +680,7 @@ class TicketApiHttpTest {
         UUID workspaceId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         when(ticketService.listTickets(
-                workspaceId, userId, null, null, null, false, 0, 500, "createdAt,desc"))
+                workspaceId, null, userId, null, null, null, false, 0, 500, "createdAt,desc"))
                 .thenThrow(new InvalidQueryParameterException("Size must be between 1 and 100"));
 
         assertError(mockMvc.perform(get("/api/tickets")
@@ -627,7 +695,7 @@ class TicketApiHttpTest {
         UUID workspaceId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         when(ticketService.listTickets(
-                workspaceId, userId, null, null, null, false, 0, 20, "priority,asc"))
+                workspaceId, null, userId, null, null, null, false, 0, 20, "priority,asc"))
                 .thenThrow(new InvalidQueryParameterException(
                         "Unsupported sort field 'priority'. Allowed: createdAt, updatedAt, title"));
 
@@ -717,8 +785,10 @@ class TicketApiHttpTest {
         SecretKey key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(secret));
         var builder = Jwts.builder()
                 .subject(userId.toString())
-                .claim("email", "http-test@example.com")
-                .claim("role", role);
+                .claim("email", "http-test@example.com");
+        if (role != null) {
+            builder.claim("role", role);
+        }
         if (workspaceId != null) {
             builder.claim("workspaceId", workspaceId.toString());
         }

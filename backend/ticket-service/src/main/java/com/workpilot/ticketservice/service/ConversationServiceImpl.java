@@ -42,9 +42,10 @@ public class ConversationServiceImpl implements ConversationService {
             UUID workspaceId,
             UUID ticketId,
             CreateMessageRequest request,
-            UUID senderId) {
+            UUID senderId,
+            UUID creatorRestriction) {
 
-        Ticket ticket = findTicket(workspaceId, ticketId);
+        Ticket ticket = findTicket(workspaceId, ticketId, creatorRestriction);
 
         // One conversation per ticket: create it on the first message.
         Conversation conversation = conversationRepository.findByTicketId(ticketId)
@@ -66,9 +67,10 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<MessageResponse> getMessages(UUID workspaceId, UUID ticketId) {
+    public List<MessageResponse> getMessages(
+            UUID workspaceId, UUID ticketId, UUID creatorRestriction) {
 
-        findTicket(workspaceId, ticketId);
+        findTicket(workspaceId, ticketId, creatorRestriction);
 
         return conversationRepository.findByTicketId(ticketId)
                 .map(conversation ->
@@ -91,9 +93,13 @@ public class ConversationServiceImpl implements ConversationService {
                 });
     }
 
-    private Ticket findTicket(UUID workspaceId, UUID ticketId) {
-        return ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId)
+    private Ticket findTicket(UUID workspaceId, UUID ticketId, UUID creatorRestriction) {
+        Ticket ticket = ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId)
                 .orElseThrow(() -> new TicketNotFoundException(
                         "Ticket not found with ID: " + ticketId));
+        if (creatorRestriction != null && !creatorRestriction.equals(ticket.getCreatedBy())) {
+            throw new TicketNotFoundException("Ticket not found with ID: " + ticketId);
+        }
+        return ticket;
     }
 }

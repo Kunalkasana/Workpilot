@@ -17,6 +17,14 @@ public record AuthenticatedUser(UUID userId, String email, UUID workspaceId, Str
         return workspaceId;
     }
 
+    public boolean isStaff() {
+        return role != null && Arrays.asList(Roles.STAFF).contains(role);
+    }
+
+    public UUID creatorRestriction() {
+        return isStaff() ? null : userId;
+    }
+
     public void requireAnyRole(String... allowedRoles) {
         if (role == null || Arrays.stream(allowedRoles).noneMatch(role::equals)) {
             throw new InsufficientRoleException();
