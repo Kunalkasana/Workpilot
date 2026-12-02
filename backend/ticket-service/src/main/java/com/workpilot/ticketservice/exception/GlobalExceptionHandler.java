@@ -7,6 +7,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -151,6 +152,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return response(
                 HttpStatus.FORBIDDEN,
                 "Your role is not allowed to perform this action",
+                request
+        );
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> handleDataIntegrityViolation(
+            DataIntegrityViolationException exception,
+            HttpServletRequest request) {
+        logger.warn("Data integrity violation: {}", exception.getClass().getSimpleName());
+        return response(
+                HttpStatus.CONFLICT,
+                "The request conflicts with existing data",
                 request
         );
     }

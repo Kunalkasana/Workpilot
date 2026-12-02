@@ -23,6 +23,10 @@ spring:
         service-name: ticket-service
         prefer-ip-address: true
 
+logging:
+  pattern:
+    level: "%5p [%X{requestId:-}]"
+
 clients:
   auth-service:
     connect-timeout-ms: 2000

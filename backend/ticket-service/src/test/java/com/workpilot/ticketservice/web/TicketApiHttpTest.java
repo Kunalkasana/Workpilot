@@ -15,6 +15,7 @@ import com.workpilot.ticketservice.exception.StaleTicketVersionException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
 import com.workpilot.ticketservice.entity.TicketStatus;
 import com.workpilot.ticketservice.entity.TicketPriority;
+import com.workpilot.ticketservice.logging.RequestIdFilter;
 import com.workpilot.ticketservice.security.JsonAccessDeniedHandler;
 import com.workpilot.ticketservice.security.JsonAuthenticationEntryPoint;
 import com.workpilot.ticketservice.security.JwtAuthenticationFilter;
@@ -30,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.TestPropertySource;
@@ -58,6 +60,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -67,7 +70,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         JwtAuthenticationFilter.class,
         JwtTokenParser.class,
         JsonAuthenticationEntryPoint.class,
-        JsonAccessDeniedHandler.class
+        JsonAccessDeniedHandler.class,
+        RequestIdFilter.class
 })
 @TestPropertySource(properties = "jwt.secret=d29ya3BpbG90LXVuaXQtdGVzdC1zZWNyZXQta2V5LTAwMDEtcGFkZGVk")
 class TicketApiHttpTest {
@@ -90,6 +94,25 @@ class TicketApiHttpTest {
     void getTicketsWithoutAuthorizationReturnsJsonUnauthorized() throws Exception {
         assertError(mockMvc.perform(get("/api/tickets")), 401, "Unauthorized",
                 "Authentication is required", "/api/tickets");
+    }
+
+    @Test
+    void unauthorizedAndSuccessfulResponsesContainRequestIdHeader() throws Exception {
+        mockMvc.perform(get("/api/tickets"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().exists("X-Request-Id"));
+
+        mockMvc.perform(get("/api/tickets").header("Authorization", validAuthorization()))
+                .andExpect(status().isOk())
+                .andExpect(header().exists("X-Request-Id"));
+    }
+
+    @Test
+    void echoesValidIncomingRequestIdOnResponse() throws Exception {
+        mockMvc.perform(get("/api/tickets")
+                        .header("X-Request-Id", "ticket_request-19"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("X-Request-Id", "ticket_request-19"));
     }
 
     @Test
@@ -561,6 +584,31 @@ class TicketApiHttpTest {
                 "An unexpected error occurred", "/api/tickets");
         assertThat(result.andReturn().getResponse().getContentAsString())
                 .doesNotContain("secret internal detail");
+    }
+
+    @Test
+    void dataIntegrityViolationReturnsGenericConflictWithoutConstraintDetails() throws Exception {
+        when(ticketService.listTickets(
+                any(UUID.class),
+                nullable(UUID.class),
+                any(UUID.class),
+                nullable(TicketStatus.class),
+                nullable(TicketPriority.class),
+                nullable(UUID.class),
+                anyBoolean(),
+                anyInt(),
+                anyInt(),
+                anyString()))
+                .thenThrow(new DataIntegrityViolationException(
+                        "duplicate key value violates unique constraint secret_idx"));
+
+        ResultActions result = mockMvc.perform(get("/api/tickets")
+                .header("Authorization", validAuthorization()));
+
+        assertError(result, 409, "Conflict",
+                "The request conflicts with existing data", "/api/tickets");
+        assertThat(result.andReturn().getResponse().getContentAsString())
+                .doesNotContain("secret_idx");
     }
 
     @Test
