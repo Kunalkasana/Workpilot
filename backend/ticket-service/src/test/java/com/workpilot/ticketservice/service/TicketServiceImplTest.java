@@ -163,7 +163,7 @@ class TicketServiceImplTest {
                 .isEqualTo(Sort.Direction.DESC);
         assertThat(pageableCaptor.getValue().getSort().getOrderFor("id").getDirection())
                 .isEqualTo(Sort.Direction.ASC);
-        verify(ticketRepository, never()).findAllByWorkspaceId(workspaceId);
+
     }
 
     @Test

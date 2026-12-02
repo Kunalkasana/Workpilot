@@ -12,5 +12,5 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
 
     Optional<Ticket> findByIdAndWorkspaceId(UUID id, UUID workspaceId);
 
-    List<Ticket> findAllByWorkspaceId(UUID workspaceId);
+
 }
