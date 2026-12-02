@@ -8,6 +8,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -103,6 +105,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             InsufficientPermissionException exception,
             HttpServletRequest request) {
         return response(HttpStatus.FORBIDDEN, exception.getMessage(), request);
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiError> handleAccessDenied(
+            AccessDeniedException exception,
+            HttpServletRequest request) {
+        logger.warn("Access denied: {}", exception.getClass().getSimpleName());
+        return response(HttpStatus.FORBIDDEN, "Access denied", request);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> handleDataIntegrityViolation(
+            DataIntegrityViolationException exception,
+            HttpServletRequest request) {
+        logger.warn("Data integrity violation: {}", exception.getClass().getSimpleName());
+        return response(
+                HttpStatus.CONFLICT,
+                "The request conflicts with existing data",
+                request
+        );
     }
 
     @ExceptionHandler(Exception.class)

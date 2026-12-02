@@ -18,6 +18,7 @@ import com.workpilot.authservice.service.WorkspaceService;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -119,6 +121,24 @@ class AuthApiHttpTest {
     }
 
     @Test
+    void registerDataIntegrityViolationReturnsGenericConflictWithoutConstraintDetails() throws Exception {
+        String path = "/api/auth/register";
+        when(authService.register(any()))
+                .thenThrow(new DataIntegrityViolationException(
+                        "duplicate key value violates unique constraint secret_idx"));
+
+        ResultActions result = mockMvc.perform(post(path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"fullName\":\"Test User\",\"email\":\"used@example.com\","
+                        + "\"password\":\"password123\"}"));
+
+        assertError(result, 409, "Conflict",
+                "The request conflicts with existing data", path);
+        org.assertj.core.api.Assertions.assertThat(result.andReturn().getResponse().getContentAsString())
+                .doesNotContain("secret_idx");
+    }
+
+    @Test
     void loginWithWrongCredentialsReturnsJsonUnauthorized() throws Exception {
         String path = "/api/auth/login";
         when(authService.login(any()))
@@ -170,6 +190,17 @@ class AuthApiHttpTest {
 
         assertError(mockMvc.perform(get(path).header("Authorization", validAuthorization())),
                 404, "Not Found", "Workspace not found", path);
+    }
+
+    @Test
+    void workspaceServiceAccessDeniedReturnsJsonForbidden() throws Exception {
+        String path = "/api/workspaces";
+        when(workspaceService.getMyWorkspaces(any()))
+                .thenThrow(new AccessDeniedException("private access detail"));
+
+        assertError(mockMvc.perform(get(path)
+                        .header("Authorization", validAuthorization())),
+                403, "Forbidden", "Access denied", path);
     }
 
     @Test
