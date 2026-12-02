@@ -7,6 +7,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
@@ -130,6 +131,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             InsufficientRoleException exception,
             HttpServletRequest request) {
         return response(HttpStatus.FORBIDDEN, exception.getMessage(), request);
+    }
+
+    @ExceptionHandler({StaleTicketVersionException.class, ObjectOptimisticLockingFailureException.class})
+    public ResponseEntity<ApiError> handleStaleTicketVersion(
+            RuntimeException exception,
+            HttpServletRequest request) {
+        return response(
+                HttpStatus.CONFLICT,
+                "The ticket was modified by someone else. Reload it and try again.",
+                request
+        );
     }
 
     @ExceptionHandler(AccessDeniedException.class)

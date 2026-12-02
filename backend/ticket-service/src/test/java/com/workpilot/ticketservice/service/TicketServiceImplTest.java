@@ -14,6 +14,7 @@ import com.workpilot.ticketservice.exception.InvalidAssigneeException;
 import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
 import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
+import com.workpilot.ticketservice.exception.StaleTicketVersionException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
 import com.workpilot.ticketservice.repository.TicketRepository;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -86,6 +87,7 @@ class TicketServiceImplTest {
         ticket.setTitle("Test ticket");
         ticket.setPriority(TicketPriority.MEDIUM);
         ticket.setStatus(TicketStatus.OPEN);
+        ticket.setVersion(2L);
     }
 
     @Test
@@ -372,10 +374,12 @@ class TicketServiceImplTest {
         when(ticketRepository.save(any(Ticket.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        TicketResponse response = ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS);
+        TicketResponse response = ticketService.updateStatus(
+                workspaceId, ticketId, TicketStatus.IN_PROGRESS, null);
 
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
         assertThat(response.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        assertThat(response.getVersion()).isEqualTo(2L);
         verify(ticketRepository).save(ticket);
     }
 
@@ -384,7 +388,8 @@ class TicketServiceImplTest {
         when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
                 .thenReturn(Optional.of(ticket));
 
-        assertThatThrownBy(() -> ticketService.updateStatus(workspaceId, ticketId, TicketStatus.RESOLVED))
+        assertThatThrownBy(() ->
+                ticketService.updateStatus(workspaceId, ticketId, TicketStatus.RESOLVED, null))
                 .isInstanceOf(InvalidStatusTransitionException.class)
                 .hasMessage("Cannot change status from OPEN to RESOLVED. Allowed: IN_PROGRESS, CLOSED");
 
@@ -395,7 +400,8 @@ class TicketServiceImplTest {
     void updateStatus_ticketFromAnotherWorkspace_throwsNotFound() {
         stubTicketMissingInWorkspace();
 
-        assertThatThrownBy(() -> ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS))
+        assertThatThrownBy(() ->
+                ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS, null))
                 .isInstanceOf(TicketNotFoundException.class)
                 .hasMessage("Ticket not found with ID: " + ticketId);
 
@@ -451,6 +457,96 @@ class TicketServiceImplTest {
                 .isInstanceOf(MembershipCheckUnavailableException.class);
 
         verify(ticketRepository, never()).save(any(Ticket.class));
+    }
+
+    @Test
+    void updateTicket_matchingVersion_savesAndReturnsVersion() {
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        UpdateTicketRequest request = new UpdateTicketRequest();
+        request.setTitle("Updated ticket");
+        request.setPriority(TicketPriority.HIGH);
+        request.setVersion(2L);
+
+        TicketResponse response = ticketService.updateTicket(workspaceId, ticketId, request);
+
+        assertThat(response.getVersion()).isEqualTo(2L);
+        assertThat(ticket.getVersion()).isEqualTo(2L);
+        verify(ticketRepository).save(ticket);
+    }
+
+    @Test
+    void updateTicket_mismatchingVersion_throwsAndDoesNotSave() {
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        UpdateTicketRequest request = new UpdateTicketRequest();
+        request.setVersion(1L);
+
+        assertThatThrownBy(() -> ticketService.updateTicket(workspaceId, ticketId, request))
+                .isInstanceOf(StaleTicketVersionException.class)
+                .hasMessage("The ticket was modified by someone else. Reload it and try again.");
+
+        verify(ticketRepository, never()).save(any(Ticket.class));
+    }
+
+    @Test
+    void updateStatus_matchingVersion_saves() {
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS, 2L);
+
+        verify(ticketRepository).save(ticket);
+    }
+
+    @Test
+    void updateStatus_mismatchingVersion_throwsAndDoesNotSave() {
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+
+        assertThatThrownBy(() ->
+                ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS, 1L))
+                .isInstanceOf(StaleTicketVersionException.class);
+
+        verify(ticketRepository, never()).save(any(Ticket.class));
+    }
+
+    @Test
+    void assignTicket_matchingVersion_saves() {
+        UUID assigneeId = UUID.randomUUID();
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        when(authServiceClient.isWorkspaceMember(workspaceId, assigneeId)).thenReturn(true);
+        when(ticketRepository.save(any(Ticket.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        AssignTicketRequest request = new AssignTicketRequest();
+        request.setAssignedTo(assigneeId);
+        request.setVersion(2L);
+
+        ticketService.assignTicket(workspaceId, ticketId, request);
+
+        verify(ticketRepository).save(ticket);
+        verify(authServiceClient).isWorkspaceMember(workspaceId, assigneeId);
+    }
+
+    @Test
+    void assignTicket_mismatchingVersion_doesNotCheckAssigneeOrSave() {
+        UUID assigneeId = UUID.randomUUID();
+        when(ticketRepository.findByIdAndWorkspaceId(ticketId, workspaceId))
+                .thenReturn(Optional.of(ticket));
+        AssignTicketRequest request = new AssignTicketRequest();
+        request.setAssignedTo(assigneeId);
+        request.setVersion(1L);
+
+        assertThatThrownBy(() -> ticketService.assignTicket(workspaceId, ticketId, request))
+                .isInstanceOf(StaleTicketVersionException.class);
+
+        verify(ticketRepository, never()).save(any(Ticket.class));
+        verifyNoInteractions(authServiceClient);
     }
 
     private CreateTicketRequest createRequest(UUID assigneeId) {

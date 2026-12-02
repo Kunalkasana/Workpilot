@@ -5,10 +5,12 @@ import com.workpilot.ticketservice.controller.MessageController;
 import com.workpilot.ticketservice.controller.TicketController;
 import com.workpilot.ticketservice.dto.PageResponse;
 import com.workpilot.ticketservice.dto.TicketResponse;
+import com.workpilot.ticketservice.dto.MessageResponse;
 import com.workpilot.ticketservice.exception.InvalidAssigneeException;
 import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
 import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.exception.MembershipCheckUnavailableException;
+import com.workpilot.ticketservice.exception.StaleTicketVersionException;
 import com.workpilot.ticketservice.exception.TicketNotFoundException;
 import com.workpilot.ticketservice.entity.TicketStatus;
 import com.workpilot.ticketservice.entity.TicketPriority;
@@ -16,6 +18,7 @@ import com.workpilot.ticketservice.security.JsonAccessDeniedHandler;
 import com.workpilot.ticketservice.security.JsonAuthenticationEntryPoint;
 import com.workpilot.ticketservice.security.JwtAuthenticationFilter;
 import com.workpilot.ticketservice.security.JwtTokenParser;
+import com.workpilot.ticketservice.security.Roles;
 import com.workpilot.ticketservice.service.ConversationService;
 import com.workpilot.ticketservice.service.TicketService;
 import io.jsonwebtoken.Jwts;
@@ -26,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -89,7 +93,7 @@ class TicketApiHttpTest {
 
     @Test
     void getTicketsWithExpiredTokenReturnsJsonUnauthorized() throws Exception {
-        String token = token(SECRET, UUID.randomUUID(), UUID.randomUUID(), "AGENT",
+        String token = token(SECRET, UUID.randomUUID(), UUID.randomUUID(), Roles.AGENT,
                 System.currentTimeMillis() - 60_000L, true);
 
         assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
@@ -98,7 +102,7 @@ class TicketApiHttpTest {
 
     @Test
     void getTicketsWithWrongSignatureReturnsJsonUnauthorized() throws Exception {
-        String token = token(OTHER_SECRET, UUID.randomUUID(), UUID.randomUUID(), "AGENT",
+        String token = token(OTHER_SECRET, UUID.randomUUID(), UUID.randomUUID(), Roles.AGENT,
                 System.currentTimeMillis() + 60_000L, true);
 
         assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
@@ -107,7 +111,7 @@ class TicketApiHttpTest {
 
     @Test
     void getTicketsWithTokenWithoutExpirationReturnsJsonUnauthorized() throws Exception {
-        String token = token(SECRET, UUID.randomUUID(), UUID.randomUUID(), "AGENT", null, false);
+        String token = token(SECRET, UUID.randomUUID(), UUID.randomUUID(), Roles.AGENT, null, false);
 
         assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
                 401, "Unauthorized", "Authentication is required", "/api/tickets");
@@ -131,7 +135,7 @@ class TicketApiHttpTest {
 
     @Test
     void getTicketsWithoutWorkspaceClaimReturnsJsonForbidden() throws Exception {
-        String token = token(SECRET, UUID.randomUUID(), null, "AGENT",
+        String token = token(SECRET, UUID.randomUUID(), null, Roles.AGENT,
                 System.currentTimeMillis() + 60_000L, true);
 
         assertError(mockMvc.perform(get("/api/tickets").header("Authorization", bearer(token))),
@@ -232,27 +236,28 @@ class TicketApiHttpTest {
         UUID ticketId = UUID.randomUUID();
         TicketResponse response = new TicketResponse();
         response.setStatus(TicketStatus.IN_PROGRESS);
-        when(ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS))
+        when(ticketService.updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS, 4L))
                 .thenReturn(response);
         String path = "/api/tickets/" + ticketId + "/status";
-        String authorization = bearer(token(SECRET, UUID.randomUUID(), workspaceId, "AGENT",
+        String authorization = bearer(token(SECRET, UUID.randomUUID(), workspaceId, Roles.AGENT,
                 System.currentTimeMillis() + 60_000L, true));
 
         mockMvc.perform(patch(path)
                         .header("Authorization", authorization)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"status\":\"IN_PROGRESS\"}"))
+                        .content("{\"status\":\"IN_PROGRESS\",\"version\":4}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
 
-        verify(ticketService).updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS);
+        verify(ticketService).updateStatus(workspaceId, ticketId, TicketStatus.IN_PROGRESS, 4L);
     }
 
     @Test
     void updateStatusWithInvalidTransitionReturnsJsonBadRequest() throws Exception {
         UUID ticketId = UUID.randomUUID();
         String path = "/api/tickets/" + ticketId + "/status";
-        when(ticketService.updateStatus(any(UUID.class), eq(ticketId), eq(TicketStatus.RESOLVED)))
+        when(ticketService.updateStatus(
+                any(UUID.class), eq(ticketId), eq(TicketStatus.RESOLVED), nullable(Long.class)))
                 .thenThrow(new InvalidStatusTransitionException(TicketStatus.OPEN, TicketStatus.RESOLVED));
 
         assertError(mockMvc.perform(patch(path)
@@ -267,7 +272,7 @@ class TicketApiHttpTest {
     void updateStatusAsCustomerReturnsForbiddenWithoutCallingService() throws Exception {
         UUID ticketId = UUID.randomUUID();
         String path = "/api/tickets/" + ticketId + "/status";
-        String authorization = bearer(token(SECRET, UUID.randomUUID(), UUID.randomUUID(), "CUSTOMER",
+        String authorization = bearer(token(SECRET, UUID.randomUUID(), UUID.randomUUID(), Roles.CUSTOMER,
                 System.currentTimeMillis() + 60_000L, true));
 
         assertError(mockMvc.perform(patch(path)
@@ -277,6 +282,123 @@ class TicketApiHttpTest {
                 403, "Forbidden", "Your role is not allowed to perform this action", path);
 
         verifyNoInteractions(ticketService);
+    }
+
+    @Test
+    void updateTicketAsCustomerReturnsForbiddenWithoutCallingService() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId;
+
+        assertError(mockMvc.perform(put(path)
+                        .header("Authorization", authorizationForRole(Roles.CUSTOMER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Updated\",\"priority\":\"HIGH\"}")),
+                403, "Forbidden", "Your role is not allowed to perform this action", path);
+
+        verifyNoInteractions(ticketService);
+    }
+
+    @Test
+    void assignTicketAsCustomerReturnsForbiddenWithoutCallingService() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId + "/assign";
+
+        assertError(mockMvc.perform(patch(path)
+                        .header("Authorization", authorizationForRole(Roles.CUSTOMER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assignedTo\":\"" + UUID.randomUUID() + "\"}")),
+                403, "Forbidden", "Your role is not allowed to perform this action", path);
+
+        verifyNoInteractions(ticketService);
+    }
+
+    @Test
+    void deleteTicketAsAgentReturnsForbiddenWithoutCallingService() throws Exception {
+        assertDeleteForbiddenForRole(Roles.AGENT);
+    }
+
+    @Test
+    void deleteTicketAsCustomerReturnsForbiddenWithoutCallingService() throws Exception {
+        assertDeleteForbiddenForRole(Roles.CUSTOMER);
+    }
+
+    @Test
+    void deleteTicketAsAdminReturnsNoContent() throws Exception {
+        assertDeleteAllowedForRole(Roles.ADMIN);
+    }
+
+    @Test
+    void deleteTicketAsOwnerReturnsNoContent() throws Exception {
+        assertDeleteAllowedForRole(Roles.OWNER);
+    }
+
+    @Test
+    void customerCanReadTicketListAndTicketDetailsIncludingVersion() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID ticketId = UUID.randomUUID();
+        TicketResponse ticket = new TicketResponse();
+        ticket.setId(ticketId);
+        ticket.setVersion(7L);
+        when(ticketService.listTickets(
+                workspaceId, userId, null, null, null, false, 0, 20, "createdAt,desc"))
+                .thenReturn(new PageResponse<>(List.of(ticket), 0, 20, 1, 1));
+        when(ticketService.getTicketById(workspaceId, ticketId)).thenReturn(ticket);
+        String authorization = bearer(token(SECRET, userId, workspaceId, Roles.CUSTOMER,
+                System.currentTimeMillis() + 60_000L, true));
+
+        mockMvc.perform(get("/api/tickets").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].version").value(7));
+        mockMvc.perform(get("/api/tickets/" + ticketId).header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(7));
+    }
+
+    @Test
+    void customerCanCreateTicket() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        when(ticketService.createTicket(eq(workspaceId), any(), eq(userId)))
+                .thenReturn(new TicketResponse());
+
+        mockMvc.perform(post("/api/tickets")
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                Roles.CUSTOMER, System.currentTimeMillis() + 60_000L, true)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Customer ticket\",\"priority\":\"MEDIUM\"}"))
+                .andExpect(status().isCreated());
+
+        verify(ticketService).createTicket(eq(workspaceId), any(), eq(userId));
+    }
+
+    @Test
+    void customerCanReadMessages() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID ticketId = UUID.randomUUID();
+        when(conversationService.getMessages(workspaceId, ticketId)).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/tickets/" + ticketId + "/messages")
+                        .header("Authorization", bearer(token(SECRET, UUID.randomUUID(), workspaceId,
+                                Roles.CUSTOMER, System.currentTimeMillis() + 60_000L, true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
+    @Test
+    void customerCanAddMessages() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID ticketId = UUID.randomUUID();
+        when(conversationService.addMessage(eq(workspaceId), eq(ticketId), any(), eq(userId)))
+                .thenReturn(new MessageResponse());
+
+        mockMvc.perform(post("/api/tickets/" + ticketId + "/messages")
+                        .header("Authorization", bearer(token(SECRET, userId, workspaceId,
+                                Roles.CUSTOMER, System.currentTimeMillis() + 60_000L, true)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"A customer message\"}"))
+                .andExpect(status().isCreated());
     }
 
     @Test
@@ -300,7 +422,8 @@ class TicketApiHttpTest {
     void updateStatusServiceAccessDeniedReturnsJsonForbidden() throws Exception {
         UUID ticketId = UUID.randomUUID();
         String path = "/api/tickets/" + ticketId + "/status";
-        when(ticketService.updateStatus(any(UUID.class), eq(ticketId), eq(TicketStatus.IN_PROGRESS)))
+        when(ticketService.updateStatus(
+                any(UUID.class), eq(ticketId), eq(TicketStatus.IN_PROGRESS), nullable(Long.class)))
                 .thenThrow(new AccessDeniedException("internal security detail"));
 
         assertError(mockMvc.perform(patch(path)
@@ -373,6 +496,37 @@ class TicketApiHttpTest {
     }
 
     @Test
+    void staleTicketVersionReturnsJsonConflict() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId;
+        when(ticketService.updateTicket(any(UUID.class), eq(ticketId), any()))
+                .thenThrow(new StaleTicketVersionException());
+
+        assertError(mockMvc.perform(put(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Updated\",\"priority\":\"HIGH\",\"version\":2}")),
+                409, "Conflict",
+                "The ticket was modified by someone else. Reload it and try again.", path);
+    }
+
+    @Test
+    void optimisticLockFailureReturnsJsonConflict() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId + "/status";
+        when(ticketService.updateStatus(
+                any(UUID.class), eq(ticketId), eq(TicketStatus.IN_PROGRESS), nullable(Long.class)))
+                .thenThrow(new ObjectOptimisticLockingFailureException("Ticket", ticketId));
+
+        assertError(mockMvc.perform(patch(path)
+                        .header("Authorization", validAuthorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"IN_PROGRESS\"}")),
+                409, "Conflict",
+                "The ticket was modified by someone else. Reload it and try again.", path);
+    }
+
+    @Test
     void getTicketsWithoutFiltersUsesTokenScopeAndDefaultPageResponse() throws Exception {
         UUID userId = UUID.randomUUID();
         UUID workspaceId = UUID.randomUUID();
@@ -383,7 +537,7 @@ class TicketApiHttpTest {
 
         mockMvc.perform(get("/api/tickets")
                         .header("Authorization", bearer(token(SECRET, userId, workspaceId,
-                                "AGENT", System.currentTimeMillis() + 60_000L, true))))
+                                Roles.AGENT, System.currentTimeMillis() + 60_000L, true))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content").isArray())
                 .andExpect(jsonPath("$.page").value(0))
@@ -408,7 +562,7 @@ class TicketApiHttpTest {
                         .queryParam("status", "OPEN")
                         .queryParam("priority", "HIGH")
                         .header("Authorization", bearer(token(SECRET, userId, workspaceId,
-                                "AGENT", System.currentTimeMillis() + 60_000L, true))))
+                                Roles.AGENT, System.currentTimeMillis() + 60_000L, true))))
                 .andExpect(status().isOk());
 
         verify(ticketService).listTickets(
@@ -427,7 +581,7 @@ class TicketApiHttpTest {
         mockMvc.perform(get("/api/tickets")
                         .queryParam("mine", "true")
                         .header("Authorization", bearer(token(SECRET, userId, workspaceId,
-                                "AGENT", System.currentTimeMillis() + 60_000L, true))))
+                                Roles.AGENT, System.currentTimeMillis() + 60_000L, true))))
                 .andExpect(status().isOk());
 
         verify(ticketService).listTickets(
@@ -446,7 +600,7 @@ class TicketApiHttpTest {
         mockMvc.perform(get("/api/tickets")
                         .queryParam("assignedTo", assigneeId.toString())
                         .header("Authorization", bearer(token(SECRET, userId, workspaceId,
-                                "AGENT", System.currentTimeMillis() + 60_000L, true))))
+                                Roles.AGENT, System.currentTimeMillis() + 60_000L, true))))
                 .andExpect(status().isOk());
 
         verify(ticketService).listTickets(
@@ -464,7 +618,7 @@ class TicketApiHttpTest {
         assertError(mockMvc.perform(get("/api/tickets")
                         .queryParam("size", "500")
                         .header("Authorization", bearer(token(SECRET, userId, workspaceId,
-                                "AGENT", System.currentTimeMillis() + 60_000L, true)))),
+                                Roles.AGENT, System.currentTimeMillis() + 60_000L, true)))),
                 400, "Bad Request", "Size must be between 1 and 100", "/api/tickets");
     }
 
@@ -480,7 +634,7 @@ class TicketApiHttpTest {
         assertError(mockMvc.perform(get("/api/tickets")
                         .queryParam("sort", "priority,asc")
                         .header("Authorization", bearer(token(SECRET, userId, workspaceId,
-                                "AGENT", System.currentTimeMillis() + 60_000L, true)))),
+                                Roles.AGENT, System.currentTimeMillis() + 60_000L, true)))),
                 400, "Bad Request",
                 "Unsupported sort field 'priority'. Allowed: createdAt, updatedAt, title",
                 "/api/tickets");
@@ -518,8 +672,35 @@ class TicketApiHttpTest {
     }
 
     private String validAuthorization() {
-        return bearer(token(SECRET, UUID.randomUUID(), UUID.randomUUID(), "AGENT",
+        return bearer(token(SECRET, UUID.randomUUID(), UUID.randomUUID(), Roles.AGENT,
                 System.currentTimeMillis() + 60_000L, true));
+    }
+
+    private String authorizationForRole(String role) {
+        return bearer(token(SECRET, UUID.randomUUID(), UUID.randomUUID(), role,
+                System.currentTimeMillis() + 60_000L, true));
+    }
+
+    private void assertDeleteForbiddenForRole(String role) throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        String path = "/api/tickets/" + ticketId;
+
+        assertError(mockMvc.perform(delete(path)
+                        .header("Authorization", authorizationForRole(role))),
+                403, "Forbidden", "Your role is not allowed to perform this action", path);
+
+        verifyNoInteractions(ticketService);
+    }
+
+    private void assertDeleteAllowedForRole(String role) throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID ticketId = UUID.randomUUID();
+        mockMvc.perform(delete("/api/tickets/" + ticketId)
+                        .header("Authorization", bearer(token(SECRET, UUID.randomUUID(), workspaceId,
+                                role, System.currentTimeMillis() + 60_000L, true))))
+                .andExpect(status().isNoContent());
+
+        verify(ticketService).deleteTicket(workspaceId, ticketId);
     }
 
     private String bearer(String token) {

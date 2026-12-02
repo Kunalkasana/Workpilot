@@ -35,7 +35,7 @@ class JwtTokenParserTest {
         UUID workspaceId = UUID.randomUUID();
         String token = buildToken(signingKey)
                 .claim("workspaceId", workspaceId.toString())
-                .claim("role", "AGENT")
+                .claim("role", Roles.AGENT)
                 .compact();
 
         assertThat(parser.parse(token))
@@ -43,7 +43,7 @@ class JwtTokenParserTest {
                         userId,
                         "test@example.com",
                         workspaceId,
-                        "AGENT"
+                        Roles.AGENT
                 ));
     }
 
@@ -110,7 +110,7 @@ class JwtTokenParserTest {
     void nonUuidWorkspaceId_isRejected() {
         String token = buildToken(signingKey)
                 .claim("workspaceId", "not-a-uuid")
-                .claim("role", "AGENT")
+                .claim("role", Roles.AGENT)
                 .compact();
 
         assertThat(parser.parse(token)).isEmpty();

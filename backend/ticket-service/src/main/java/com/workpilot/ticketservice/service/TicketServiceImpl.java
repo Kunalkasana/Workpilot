@@ -18,6 +18,7 @@ import com.workpilot.ticketservice.exception.InvalidStatusTransitionException;
 import com.workpilot.ticketservice.entity.TicketStatus;
 import com.workpilot.ticketservice.entity.TicketPriority;
 import com.workpilot.ticketservice.exception.InvalidQueryParameterException;
+import com.workpilot.ticketservice.exception.StaleTicketVersionException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -167,6 +168,7 @@ public class TicketServiceImpl implements TicketService {
             UpdateTicketRequest request) {
 
         Ticket ticket = findTicket(workspaceId, ticketId);
+        checkVersion(request.getVersion(), ticket.getVersion());
 
         modelMapper.map(request, ticket);
 
@@ -176,8 +178,10 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
-    public TicketResponse updateStatus(UUID workspaceId, UUID ticketId, TicketStatus newStatus) {
+    public TicketResponse updateStatus(
+            UUID workspaceId, UUID ticketId, TicketStatus newStatus, Long version) {
         Ticket ticket = findTicket(workspaceId, ticketId);
+        checkVersion(version, ticket.getVersion());
         if (!ticket.getStatus().canTransitionTo(newStatus)) {
             throw new InvalidStatusTransitionException(ticket.getStatus(), newStatus);
         }
@@ -204,6 +208,7 @@ public class TicketServiceImpl implements TicketService {
             UUID ticketId,
             AssignTicketRequest request) {
         Ticket ticket = findTicket(workspaceId, ticketId);
+        checkVersion(request.getVersion(), ticket.getVersion());
 
         verifyAssignee(workspaceId, request.getAssignedTo());
 
@@ -225,6 +230,12 @@ public class TicketServiceImpl implements TicketService {
             throw new InvalidAssigneeException(
                     "The assignee is not a member of this workspace"
             );
+        }
+    }
+
+    private void checkVersion(Long requestedVersion, Long currentVersion) {
+        if (requestedVersion != null && !requestedVersion.equals(currentVersion)) {
+            throw new StaleTicketVersionException();
         }
     }
 }

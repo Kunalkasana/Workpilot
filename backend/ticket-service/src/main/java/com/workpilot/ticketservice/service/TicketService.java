@@ -28,7 +28,7 @@ public interface TicketService {
 
     TicketResponse updateTicket(UUID workspaceId, UUID ticketId, UpdateTicketRequest request);
 
-    TicketResponse updateStatus(UUID workspaceId, UUID ticketId, TicketStatus newStatus);
+    TicketResponse updateStatus(UUID workspaceId, UUID ticketId, TicketStatus newStatus, Long version);
 
     void deleteTicket(UUID workspaceId, UUID ticketId);
 

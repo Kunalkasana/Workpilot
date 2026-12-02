@@ -17,7 +17,7 @@ public class UpdateTicketRequest {
     @NotNull(message = "Priority is required")
     private TicketPriority priority;
 
-
+    private Long version;
 
     public String getTitle() {
         return title;
@@ -41,5 +41,13 @@ public class UpdateTicketRequest {
 
     public void setPriority(TicketPriority priority) {
         this.priority = priority;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

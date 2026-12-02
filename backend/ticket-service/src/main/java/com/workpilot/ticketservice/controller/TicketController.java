@@ -2,6 +2,7 @@ package com.workpilot.ticketservice.controller;
 
 import com.workpilot.ticketservice.service.TicketService;
 import com.workpilot.ticketservice.security.AuthenticatedUser;
+import com.workpilot.ticketservice.security.Roles;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import com.workpilot.ticketservice.dto.CreateTicketRequest;
@@ -86,6 +87,7 @@ public class TicketController {
             @PathVariable UUID id,
             @Valid @RequestBody UpdateTicketRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
+        user.requireAnyRole(Roles.STAFF);
         UUID workspaceId = user.requireWorkspaceId();
 
         TicketResponse response = ticketService.updateTicket(workspaceId, id, request);
@@ -96,6 +98,7 @@ public class TicketController {
     public ResponseEntity<Void> deleteTicket(
             @PathVariable UUID id,
             @AuthenticationPrincipal AuthenticatedUser user) {
+        user.requireAnyRole(Roles.MANAGERS);
         UUID workspaceId = user.requireWorkspaceId();
 
         ticketService.deleteTicket(workspaceId, id);
@@ -107,6 +110,7 @@ public class TicketController {
             @PathVariable UUID id,
             @Valid @RequestBody AssignTicketRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
+        user.requireAnyRole(Roles.STAFF);
         UUID workspaceId = user.requireWorkspaceId();
 
         TicketResponse response =
@@ -120,10 +124,11 @@ public class TicketController {
             @PathVariable UUID id,
             @Valid @RequestBody UpdateTicketStatusRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        user.requireAnyRole("OWNER", "ADMIN", "AGENT");
+        user.requireAnyRole(Roles.STAFF);
         UUID workspaceId = user.requireWorkspaceId();
 
-        TicketResponse response = ticketService.updateStatus(workspaceId, id, request.getStatus());
+        TicketResponse response = ticketService.updateStatus(
+                workspaceId, id, request.getStatus(), request.getVersion());
 
         return ResponseEntity.ok(response);
     }

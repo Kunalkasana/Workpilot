@@ -39,6 +39,9 @@ public class Ticket {
 
     private LocalDateTime updatedAt;
 
+    @Version
+    private Long version;
+
     public Ticket() {
     }
 
@@ -130,5 +133,13 @@ public class Ticket {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

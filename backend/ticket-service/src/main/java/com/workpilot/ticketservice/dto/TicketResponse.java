@@ -17,6 +17,7 @@ public class TicketResponse {
     private UUID assignedTo;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private Long version;
 
     public UUID getId() {
         return id;
@@ -88,5 +89,13 @@ public class TicketResponse {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

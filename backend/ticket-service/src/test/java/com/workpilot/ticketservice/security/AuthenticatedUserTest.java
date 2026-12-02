@@ -2,6 +2,9 @@ package com.workpilot.ticketservice.security;
 
 import com.workpilot.ticketservice.exception.WorkspaceContextRequiredException;
 import com.workpilot.ticketservice.exception.InsufficientRoleException;
+import static com.workpilot.ticketservice.security.Roles.AGENT;
+import static com.workpilot.ticketservice.security.Roles.CUSTOMER;
+import static com.workpilot.ticketservice.security.Roles.STAFF;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -13,7 +16,7 @@ class AuthenticatedUserTest {
 
     @Test
     void requireAnyRole_passesForAllowedRoles() {
-        for (String role : new String[]{"OWNER", "ADMIN", "AGENT"}) {
+        for (String role : STAFF) {
             AuthenticatedUser user = new AuthenticatedUser(
                     UUID.randomUUID(),
                     "user@example.com",
@@ -21,7 +24,7 @@ class AuthenticatedUserTest {
                     role
             );
 
-            user.requireAnyRole("OWNER", "ADMIN", "AGENT");
+            user.requireAnyRole(STAFF);
         }
     }
 
@@ -31,10 +34,10 @@ class AuthenticatedUserTest {
                 UUID.randomUUID(),
                 "user@example.com",
                 UUID.randomUUID(),
-                "CUSTOMER"
+                CUSTOMER
         );
 
-        assertThatThrownBy(() -> user.requireAnyRole("OWNER", "ADMIN", "AGENT"))
+        assertThatThrownBy(() -> user.requireAnyRole(STAFF))
                 .isInstanceOf(InsufficientRoleException.class)
                 .hasMessage("Your role is not allowed to perform this action");
     }
@@ -48,7 +51,7 @@ class AuthenticatedUserTest {
                 null
         );
 
-        assertThatThrownBy(() -> user.requireAnyRole("OWNER", "ADMIN", "AGENT"))
+        assertThatThrownBy(() -> user.requireAnyRole(STAFF))
                 .isInstanceOf(InsufficientRoleException.class)
                 .hasMessage("Your role is not allowed to perform this action");
     }
@@ -60,7 +63,7 @@ class AuthenticatedUserTest {
                 UUID.randomUUID(),
                 "user@example.com",
                 workspaceId,
-                "AGENT"
+                AGENT
         );
 
         assertThat(user.requireWorkspaceId()).isEqualTo(workspaceId);
