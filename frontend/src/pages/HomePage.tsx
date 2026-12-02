@@ -49,7 +49,7 @@ function HomePage() {
   return (
     <>
       <h1>Home</h1>
-      <p>Manage your work in one place.</p>
+      <p>Tickets and team conversations for your workspace.</p>
       {import.meta.env.DEV && (
         <section className="wp-panel developer-panel mt-4">
           <h2>Developer check: API connection</h2>

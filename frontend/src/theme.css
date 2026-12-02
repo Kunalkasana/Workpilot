@@ -17,7 +17,9 @@
   --bs-primary: var(--wp-amber);
   --bs-primary-rgb: 232, 163, 23;
   --bs-link-color: var(--wp-navy);
+  --bs-link-color-rgb: 20, 40, 75;
   --bs-link-hover-color: var(--wp-navy);
+  --bs-link-hover-color-rgb: 20, 40, 75;
   color: var(--wp-ink);
   background-color: var(--wp-runway);
 }
@@ -70,6 +72,38 @@ h6 {
   color: #ffffff;
 }
 
+.navbar .nav-link.active {
+  box-shadow: inset 0 -3px 0 var(--wp-amber);
+}
+
+.navbar .nav-link.active:focus-visible {
+  box-shadow: inset 0 -3px 0 var(--wp-amber) !important;
+}
+
+.form-control,
+.form-select {
+  border: 1px solid var(--wp-line);
+  background-color: var(--wp-surface);
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--wp-navy);
+  background-color: var(--wp-surface);
+}
+
+.form-control:focus-visible,
+.form-select:focus-visible {
+  outline: 3px solid var(--wp-navy);
+  outline-offset: 2px;
+  box-shadow: none !important;
+}
+
+.form-control:disabled,
+.form-select:disabled {
+  background-color: var(--wp-runway);
+}
+
 .app-container {
   width: 100%;
   max-width: 1100px;
@@ -86,6 +120,17 @@ h6 {
 
 .developer-panel {
   max-width: 720px;
+}
+
+.wp-panel h2 {
+  margin-bottom: 0.75rem;
+  font-size: 1.25rem;
+}
+
+.auth-panel {
+  width: 100%;
+  max-width: 420px;
+  margin-left: 0;
 }
 
 :focus-visible {

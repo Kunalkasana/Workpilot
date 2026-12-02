@@ -1,6 +1,6 @@
 import axios, { type AxiosInstance } from 'axios'
 import { toApiError } from './ApiError'
-import { getToken } from '../auth/tokenStorage'
+import { clearSession, getToken } from '../auth/tokenStorage'
 
 export const client: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080',
@@ -22,5 +22,16 @@ client.interceptors.request.use((config) => {
 
 client.interceptors.response.use(
   (response) => response,
-  (error: unknown) => Promise.reject(toApiError(error)),
+  (error: unknown) => {
+    if (
+      axios.isAxiosError<unknown>(error) &&
+      error.response?.status === 401 &&
+      error.config?.headers.has('Authorization')
+    ) {
+      clearSession()
+      window.dispatchEvent(new Event('workpilot:unauthorized'))
+    }
+
+    return Promise.reject(toApiError(error))
+  },
 )
