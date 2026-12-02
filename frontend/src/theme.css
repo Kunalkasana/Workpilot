@@ -1,0 +1,95 @@
+:root {
+  --wp-navy: #14284b;
+  --wp-runway: #eef1f5;
+  --wp-surface: #ffffff;
+  --wp-ink: #1c2733;
+  --wp-line: #d5dbe3;
+  --wp-amber: #e8a317;
+  --wp-status-open: #2f6db5;
+  --wp-status-progress: #b7791f;
+  --wp-status-resolved: #2e7d5b;
+  --wp-status-closed: #6b7785;
+  --wp-priority-critical: #b3261e;
+  --bs-body-bg: var(--wp-runway);
+  --bs-body-color: var(--wp-ink);
+  --bs-border-color: var(--wp-line);
+  --bs-body-font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  --bs-primary: var(--wp-amber);
+  --bs-primary-rgb: 232, 163, 23;
+  --bs-link-color: var(--wp-navy);
+  --bs-link-hover-color: var(--wp-navy);
+  color: var(--wp-ink);
+  background-color: var(--wp-runway);
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background-color: var(--wp-runway);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  color: var(--wp-navy);
+  font-weight: 600;
+}
+
+.btn-primary {
+  --bs-btn-color: var(--wp-navy);
+  --bs-btn-bg: var(--wp-amber);
+  --bs-btn-border-color: var(--wp-amber);
+  --bs-btn-hover-color: var(--wp-navy);
+  --bs-btn-hover-bg: #d99710;
+  --bs-btn-hover-border-color: #d99710;
+  --bs-btn-focus-shadow-rgb: 20, 40, 75;
+  --bs-btn-active-color: var(--wp-navy);
+  --bs-btn-active-bg: #cb8e0f;
+  --bs-btn-active-border-color: #cb8e0f;
+  --bs-btn-disabled-color: var(--wp-navy);
+  --bs-btn-disabled-bg: var(--wp-amber);
+  --bs-btn-disabled-border-color: var(--wp-amber);
+}
+
+.navbar {
+  background-color: var(--wp-navy);
+  color: #ffffff;
+}
+
+.navbar .navbar-brand,
+.navbar .nav-link {
+  color: #ffffff;
+}
+
+.navbar .nav-link:hover,
+.navbar .nav-link.active {
+  color: #ffffff;
+}
+
+.app-container {
+  width: 100%;
+  max-width: 1100px;
+  margin-right: auto;
+  margin-left: 0;
+}
+
+.wp-panel {
+  padding: 1.25rem;
+  border: 1px solid var(--wp-line);
+  border-radius: 6px;
+  background-color: var(--wp-surface);
+}
+
+.developer-panel {
+  max-width: 720px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--wp-navy);
+  outline-offset: 2px;
+  box-shadow: none !important;
+}

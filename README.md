@@ -79,7 +79,7 @@ Ticket operations require an authenticated JWT with an active workspace. Ticket 
 ## Technology and product direction
 
 - **Frontend:** React, TypeScript, Vite, React Router, Axios, and TanStack Query.
-- **UI library:** to be decided (Bootstrap currently in use).
+- **UI library:** Bootstrap (via react-bootstrap).
 - **Backend:** Java 21, Spring Boot, Spring Security, Spring Data JPA, Spring Cloud Gateway, Consul, and Spring Cloud LoadBalancer.
 - **Database:** PostgreSQL; pgvector is planned for AI-oriented vector search.
 - **Project goals:** build a production-oriented multi-tenant SaaS platform, secure REST APIs and service-to-service communication, and demonstrate backend engineering, frontend development, database design, and AI integration.
