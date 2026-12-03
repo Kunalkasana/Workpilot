@@ -46,7 +46,7 @@ function WorkspaceSwitcher({ workspaceId }: WorkspaceSwitcherProps) {
             message:
               error instanceof ApiError
                 ? error.message
-                : 'Could not load workspaces. Try again.',
+                : 'Could not switch workspace. Try again.',
           })
         }
       })
