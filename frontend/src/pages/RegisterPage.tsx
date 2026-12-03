@@ -35,7 +35,10 @@ function RegisterPage() {
         email: email.trim(),
         password,
       })
-      signIn(response)
+      if (!signIn(response)) {
+        setFormError('The server sent a sign-in we could not use. Try again.')
+        return
+      }
       navigate('/tickets', { replace: true })
     } catch (error: unknown) {
       if (error instanceof ApiError) {

@@ -1,14 +1,8 @@
 import { Button, Container, Nav, Navbar } from 'react-bootstrap'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import type { Role } from '../auth/token'
-
-const roleLabels: Record<Role, string> = {
-  OWNER: 'Owner',
-  ADMIN: 'Admin',
-  AGENT: 'Agent',
-  CUSTOMER: 'Customer',
-}
+import { isStaff, roleLabel } from '../auth/roles'
+import WorkspaceSwitcher from './WorkspaceSwitcher'
 
 function Layout() {
   const { user, signOut } = useAuth()
@@ -33,9 +27,16 @@ function Layout() {
                 Home
               </Nav.Link>
               {user ? (
-                <Nav.Link as={NavLink} to="/tickets">
-                  Tickets
-                </Nav.Link>
+                <>
+                  <Nav.Link as={NavLink} to="/tickets">
+                    Tickets
+                  </Nav.Link>
+                  {isStaff(user.role) && (
+                    <Nav.Link as={NavLink} to="/members">
+                      Members
+                    </Nav.Link>
+                  )}
+                </>
               ) : (
                 <>
                   <Nav.Link as={NavLink} to="/login">
@@ -49,16 +50,19 @@ function Layout() {
             </Nav>
             {user && (
               <>
-                <Navbar.Text className="me-lg-3">
-                  {user.profile.fullName}{' '}
-                  <span className="text-white-50">
-                    {roleLabels[user.role]}
-                  </span>
+                <WorkspaceSwitcher
+                  key={user.workspaceId}
+                  workspaceId={user.workspaceId}
+                />
+                <Navbar.Text className="ms-lg-3 user-identity">
+                  {user.profile.fullName}
+                  <span className="role-chip">{roleLabel(user.role)}</span>
                 </Navbar.Text>
                 <Button
                   type="button"
                   variant="outline-light"
                   size="sm"
+                  className="ms-2"
                   onClick={handleSignOut}
                 >
                   Sign out

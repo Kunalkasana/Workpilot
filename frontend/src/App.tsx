@@ -4,6 +4,7 @@ import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
 import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
+import MembersPage from './pages/MembersPage'
 import NotFoundPage from './pages/NotFoundPage'
 import RegisterPage from './pages/RegisterPage'
 import TicketsPage from './pages/TicketsPage'
@@ -26,6 +27,7 @@ function App() {
             </Route>
             <Route element={<ProtectedRoute />}>
               <Route path="/tickets" element={<TicketsPage />} />
+              <Route path="/members" element={<MembersPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />
           </Route>

@@ -1,3 +1,5 @@
+import type { Role } from '../auth/token'
+
 export interface ApiErrorBody {
   timestamp: string
   status: number
@@ -19,4 +21,18 @@ export interface Profile {
   userId: string
   fullName: string
   email: string
+}
+
+export interface Workspace {
+  id: string
+  name: string
+  slug: string
+  role: Role
+}
+
+export interface Member {
+  userId: string
+  fullName: string
+  email: string
+  role: Role
 }

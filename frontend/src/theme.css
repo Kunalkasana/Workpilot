@@ -67,6 +67,10 @@ h6 {
   color: #ffffff;
 }
 
+.navbar .navbar-text.user-identity {
+  color: #ffffff;
+}
+
 .navbar .nav-link:hover,
 .navbar .nav-link.active {
   color: #ffffff;
@@ -78,6 +82,15 @@ h6 {
 
 .navbar .nav-link.active:focus-visible {
   box-shadow: inset 0 -3px 0 var(--wp-amber) !important;
+}
+
+.role-chip {
+  margin-left: 0.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  vertical-align: middle;
 }
 
 .form-control,

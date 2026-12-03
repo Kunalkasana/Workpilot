@@ -18,12 +18,14 @@ export function getToken(): string | null {
   }
 }
 
-export function setSession(token: string, profile: Profile): void {
+export function setSession(token: string, profile: Profile): boolean {
   try {
     window.localStorage.setItem(TOKEN_KEY, token)
     window.localStorage.setItem(PROFILE_KEY, JSON.stringify(profile))
+    return true
   } catch {
     clearSession()
+    return false
   }
 }
 

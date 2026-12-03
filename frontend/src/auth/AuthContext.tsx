@@ -21,7 +21,7 @@ type AuthUser = StoredUser
 
 interface AuthContextValue {
   user: AuthUser | null
-  signIn: (response: AuthResponse) => void
+  signIn: (response: AuthResponse) => boolean
   signOut: () => void
 }
 
@@ -35,7 +35,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const navigate = useNavigate()
   const [user, setUser] = useState<AuthUser | null>(loadStoredUser)
 
-  const signIn = useCallback((response: AuthResponse) => {
+  const signIn = useCallback((response: AuthResponse): boolean => {
     const profile: Profile = {
       userId: response.userId,
       fullName: response.fullName,
@@ -46,15 +46,20 @@ export function AuthProvider({ children }: AuthProviderProps) {
     if (!claims || isExpired(claims, Date.now())) {
       clearSession()
       setUser(null)
-      return
+      return false
     }
 
-    setSession(response.accessToken, profile)
+    if (!setSession(response.accessToken, profile)) {
+      setUser(null)
+      return false
+    }
+
     setUser({
       profile,
       role: claims.role,
       workspaceId: claims.workspaceId,
     })
+    return true
   }, [])
 
   const signOut = useCallback(() => {
