@@ -81,8 +81,14 @@ public class WorkspaceServiceImpl implements WorkspaceService {
     @Transactional(readOnly = true)
     public List<MemberResponse> listMembers(UUID workspaceId, User caller) {
 
-        membershipRepository.findByUser_IdAndWorkspace_Id(caller.getId(), workspaceId)
+        WorkspaceMembership callerMembership = membershipRepository
+                .findByUser_IdAndWorkspace_Id(caller.getId(), workspaceId)
                 .orElseThrow(() -> new WorkspaceNotFoundException("Workspace not found"));
+
+        if (callerMembership.getRole() == WorkspaceRole.CUSTOMER) {
+            throw new InsufficientPermissionException(
+                    "Only staff can list workspace members");
+        }
 
         return membershipRepository.findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId).stream()
                 .map(membership -> new MemberResponse(

@@ -16,6 +16,8 @@ import com.workpilot.authservice.repository.WorkspaceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -99,28 +101,36 @@ class WorkspaceServiceImplTest {
         assertThatThrownBy(() -> workspaceService.listMembers(workspaceId, caller))
                 .isInstanceOf(WorkspaceNotFoundException.class)
                 .hasMessage("Workspace not found");
+        verify(membershipRepository, never())
+                .findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId);
     }
 
     @Test
-    void listMembers_customerCaller_returnsMembersInRepositoryOrder() {
+    void listMembers_customerCaller_isForbiddenBeforeLoadingMembers() {
         callerHasRole(WorkspaceRole.CUSTOMER);
-        User otherMember = newUser("Other Member", "other@example.com");
-        WorkspaceMembership first = new WorkspaceMembership(candidate, workspace, WorkspaceRole.AGENT);
-        WorkspaceMembership second =
-                new WorkspaceMembership(otherMember, workspace, WorkspaceRole.CUSTOMER);
+
+        assertThatThrownBy(() -> workspaceService.listMembers(workspaceId, caller))
+                .isInstanceOf(InsufficientPermissionException.class)
+                .hasMessage("Only staff can list workspace members");
+        verify(membershipRepository, never())
+                .findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = WorkspaceRole.class, names = {"AGENT", "ADMIN", "OWNER"})
+    void listMembers_staffCaller_returnsMembers(WorkspaceRole role) {
+        callerHasRole(role);
+        WorkspaceMembership member =
+                new WorkspaceMembership(candidate, workspace, WorkspaceRole.AGENT);
         when(membershipRepository.findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId))
-                .thenReturn(List.of(first, second));
+                .thenReturn(List.of(member));
 
         List<MemberResponse> responses = workspaceService.listMembers(workspaceId, caller);
 
-        assertThat(responses).extracting(MemberResponse::getUserId)
-                .containsExactly(candidate.getId(), otherMember.getId());
-        assertThat(responses.get(0).getFullName()).isEqualTo("Candidate");
-        assertThat(responses.get(0).getEmail()).isEqualTo("candidate@example.com");
+        assertThat(responses).hasSize(1);
+        assertThat(responses.get(0).getUserId()).isEqualTo(candidate.getId());
         assertThat(responses.get(0).getRole()).isEqualTo(WorkspaceRole.AGENT);
-        assertThat(responses.get(1).getFullName()).isEqualTo("Other Member");
-        assertThat(responses.get(1).getEmail()).isEqualTo("other@example.com");
-        assertThat(responses.get(1).getRole()).isEqualTo(WorkspaceRole.CUSTOMER);
+        verify(membershipRepository).findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId);
     }
 
     // ---------- getMember ----------

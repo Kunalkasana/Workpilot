@@ -193,6 +193,18 @@ class AuthApiHttpTest {
     }
 
     @Test
+    void listingMembersWithoutStaffPermissionReturnsJsonForbidden() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        String path = "/api/workspaces/" + workspaceId + "/members";
+        when(workspaceService.listMembers(any(), any()))
+                .thenThrow(new InsufficientPermissionException(
+                        "Only staff can list workspace members"));
+
+        assertError(mockMvc.perform(get(path).header("Authorization", validAuthorization())),
+                403, "Forbidden", "Only staff can list workspace members", path);
+    }
+
+    @Test
     void workspaceServiceAccessDeniedReturnsJsonForbidden() throws Exception {
         String path = "/api/workspaces";
         when(workspaceService.getMyWorkspaces(any()))
