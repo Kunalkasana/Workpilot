@@ -120,16 +120,25 @@ class WorkspaceServiceImplTest {
     @EnumSource(value = WorkspaceRole.class, names = {"AGENT", "ADMIN", "OWNER"})
     void listMembers_staffCaller_returnsMembers(WorkspaceRole role) {
         callerHasRole(role);
-        WorkspaceMembership member =
+        User secondCandidate = newUser("Second candidate", "second@example.com");
+        WorkspaceMembership firstMember =
                 new WorkspaceMembership(candidate, workspace, WorkspaceRole.AGENT);
+        WorkspaceMembership secondMember =
+                new WorkspaceMembership(secondCandidate, workspace, WorkspaceRole.CUSTOMER);
         when(membershipRepository.findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId))
-                .thenReturn(List.of(member));
+                .thenReturn(List.of(firstMember, secondMember));
 
         List<MemberResponse> responses = workspaceService.listMembers(workspaceId, caller);
 
-        assertThat(responses).hasSize(1);
+        assertThat(responses).hasSize(2);
         assertThat(responses.get(0).getUserId()).isEqualTo(candidate.getId());
+        assertThat(responses.get(0).getFullName()).isEqualTo("Candidate");
+        assertThat(responses.get(0).getEmail()).isEqualTo("candidate@example.com");
         assertThat(responses.get(0).getRole()).isEqualTo(WorkspaceRole.AGENT);
+        assertThat(responses.get(1).getUserId()).isEqualTo(secondCandidate.getId());
+        assertThat(responses.get(1).getFullName()).isEqualTo("Second candidate");
+        assertThat(responses.get(1).getEmail()).isEqualTo("second@example.com");
+        assertThat(responses.get(1).getRole()).isEqualTo(WorkspaceRole.CUSTOMER);
         verify(membershipRepository).findAllByWorkspace_IdOrderByJoinedAtAsc(workspaceId);
     }
 
